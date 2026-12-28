@@ -10,7 +10,7 @@ One Go binary, no dependencies. It listens on loopback only.
 
 ![Timeline: when each session worked and waited](docs/timeline.jpg)
 
-The pictures show invented data.
+The pictures show invented data, made by [docs/sample-data.py](docs/sample-data.py).
 
 ## Install
 

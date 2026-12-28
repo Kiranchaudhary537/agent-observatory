@@ -1,0 +1,101 @@
+"""Writes an invented home folder, for the pictures in the README.
+
+    python3 docs/sample-data.py /tmp/sample-home
+    HOME=/tmp/sample-home ./observatory --addr 127.0.0.1:47834 --notify=false
+
+Take the pictures within 15 minutes at 1440x900: Overview, then Connections and
+Timeline. Three small programs stand in for open sessions and stop by themselves.
+"""
+import json,os,random,sys,time,datetime,uuid,subprocess
+if len(sys.argv)!=2 or os.path.exists(sys.argv[1]): sys.exit("usage: sample-data.py NEW_FOLDER")
+R=random.Random(7);H=os.path.abspath(sys.argv[1])
+now=time.time();U=datetime.timezone.utc
+iso=lambda t:datetime.datetime.fromtimestamp(t,U).strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3]+'Z'
+uid=lambda:str(uuid.UUID(int=R.getrandbits(128),version=4))
+def wr(p,rows):
+    os.makedirs(os.path.dirname(p),exist_ok=True)
+    with open(p,'w') as f:
+        for r in rows:f.write(json.dumps(r)+'\n')
+code='/Users/sam/code/'
+def claude(title,project,start,mins,out,model='claude-opus-5-6',subs=(),end='done',cost=None,peer=None,fork=None,err=False,ask=False,branch='main',prs=(),tool='Bash',cmd='npm test',what='Run the tests'):
+    id=uid();rows=[{'type':'ai-title','aiTitle':title}];cwd=code+project
+    def U_(t,c,**k): rows.append({'type':'user','timestamp':iso(t),'cwd':cwd,'gitBranch':branch,'entrypoint':'cli','message':{'role':'user','content':c},**k})
+    n=max(3,int(mins/2.5));m=[0]
+    def A(t,c,stop,o): m[0]+=1;rows.append({'type':'assistant','timestamp':iso(t),'message':{'role':'assistant','id':f'm{m[0]}','model':model,'stop_reason':stop,'content':c,'usage':{'input_tokens':900,'output_tokens':int(o),'cache_read_input_tokens':int(o*22),'cache_creation_input_tokens':int(o*2)}}})
+    U_(start,title)
+    if peer: U_(start+30,'Update from the other session',isMeta=True,origin={'kind':'peer','from':'x','name':peer})
+    for i in range(n):
+        t=start+20+i*mins*60/n;last=i==n-1
+        c=cmd
+        if last and end=='running': A(now-14,[{'type':'tool_use','id':f't{i}','name':tool,'input':{'command':cmd,'description':what}}],'tool_use',out/n);break
+        if i<len(prs): c='gh pr create --fill'
+        A(t,[{'type':'tool_use','id':f't{i}','name':tool,'input':{'command':c}}],'tool_use',out/n*R.uniform(.5,1.5))
+        U_(t+mins*60/n*.6,[{'type':'tool_result','tool_use_id':f't{i}','content':prs[i] if i<len(prs) else 'ok'}])
+    if cost is None: cost=out*0.000085
+    rows.append({'type':'cost-state','totalCostUSD':round(cost,2)})
+    e=start+mins*60
+    if ask: A(e,[{'type':'tool_use','id':'q','name':'AskUserQuestion','input':{}}],'tool_use',90)
+    elif err: rows.append({'type':'assistant','timestamp':iso(e),'isApiErrorMessage':True,'error':'rate_limit','message':{'role':'assistant','content':[]}})
+    elif end=='done': A(e,[{'type':'text','text':'Done. All tests pass.'}],'end_turn',120)
+    d=f'{H}/.claude/projects/{project}/{id}'
+    if fork: rows.insert(0,{'type':'user','timestamp':iso(start-1),'forkedFrom':{'sessionId':fork},'cwd':cwd,'message':{'role':'user','content':title}})
+    wr(d+'.jsonl',rows)
+    if end=='done' or err: os.utime(d+'.jsonl',(e,e))
+    for k,(task,kind,at,length,o,fin) in enumerate(subs):
+        a='agent-'+uid()[:13].replace('-','');p=f'{d}/subagents/{a}'
+        t=start+at*60;rr=[{'type':'user','timestamp':iso(t),'isSidechain':True,'sessionId':id,'cwd':cwd,'message':{'role':'user','content':task}}]
+        q=max(3,length//2)
+        for i in range(q):
+            x=t+10+i*length*60/q
+            rr.append({'type':'assistant','timestamp':iso(min(x,now-5)),'isSidechain':True,'sessionId':id,'message':{'role':'assistant','id':f's{i}','model':'claude-sonnet-5-6','stop_reason':'tool_use','content':[{'type':'tool_use','id':f'u{i}','name':'Grep','input':{'pattern':'x'}}],'usage':{'input_tokens':500,'output_tokens':int(o/q),'cache_read_input_tokens':o}}})
+            if i<q-1 or fin: rr.append({'type':'user','timestamp':iso(min(x+length*30/q,now-4)),'isSidechain':True,'sessionId':id,'cwd':cwd,'message':{'role':'user','content':[{'type':'tool_result','tool_use_id':f'u{i}','content':'ok'}]}})
+        wr(p+'.jsonl',rr);json.dump({'description':task,'agentType':kind,'finished':fin},open(p+'.meta.json','w'))
+        if fin: os.utime(p+'.jsonl',(t+length*60,)*2)
+    return id
+def cc(title,project,start,mins,out,cost):
+    id=uid();rows=[{'type':'session','timestamp':iso(start),'cwd':code+project},{'type':'session_info','name':title},{'type':'message','timestamp':iso(start),'message':{'role':'user','content':[{'type':'text','text':title}]}}]
+    n=max(3,int(mins/3))
+    for i in range(n):
+        t=start+20+i*mins*60/n;l=i==n-1
+        rows.append({'type':'message','timestamp':iso(t),'model':'qwen-3-coder','usage':{'inputTokens':int(out*20/n),'outputTokens':int(out/n),'cacheReadTokens':int(out*15/n),'costUsd':cost/n},'message':{'role':'assistant','content':[{'type':'text','text':'Finished.'}] if l else [{'type':'tool_use','id':f't{i}','name':'shell_command','input':{'command':'npm run build'}}]}})
+        if not l: rows.append({'type':'message','timestamp':iso(t+60),'message':{'role':'user','content':[{'type':'tool_result','tool_use_id':f't{i}','content':'ok'}]}})
+    p=f'{H}/.commandcode/projects/users-sam/{id}.jsonl';wr(p,rows);os.utime(p,(start+mins*60,)*2)
+def codex(title,project,start,mins,out,used=None):
+    id=uid();rows=[{'type':'session_meta','timestamp':iso(start),'payload':{'id':id,'cwd':code+project,'originator':'codex_cli'}},{'type':'turn_context','timestamp':iso(start),'payload':{'model':'gpt-5-codex'}},{'type':'event_msg','timestamp':iso(start),'payload':{'type':'task_started'}},{'type':'response_item','timestamp':iso(start),'payload':{'type':'message','role':'user','content':[{'type':'input_text','text':title}]}}]
+    n=max(3,int(mins/3))
+    for i in range(1,n+1):
+        p={'type':'token_count','info':{'total_token_usage':{'input_tokens':out*18*i//n,'output_tokens':out*i//n,'cached_input_tokens':out*14*i//n}}}
+        if used: p['rate_limits']={'plan_type':'plus','primary':{'used_percent':used,'window_minutes':10080,'resets_at':int(now+3.2*86400)}}
+        rows.append({'type':'event_msg','timestamp':iso(start+mins*60*i/n),'payload':p})
+        rows.append({'type':'response_item','timestamp':iso(start+mins*60*i/n),'payload':{'type':'function_call','name':'exec','call_id':str(i)}})
+    rows.append({'type':'event_msg','timestamp':iso(start+mins*60+5),'payload':{'type':'task_complete'}})
+    p=f'{H}/.codex/sessions/2026/{id}.jsonl';wr(p,rows);os.utime(p,(start+mins*60,)*2)
+T=['Fix the flaky checkout test','Add dark mode to settings','Speed up the product search','Move emails to a queue','Write the release notes','Add CSV export to reports','Upgrade to the new router','Clean up unused styles','Handle expired coupons','Cache the price lookup','Add retry to webhook delivery','Paginate the orders list','Validate addresses at checkout','Remove the old login page','Document the public API','Fix time zones in invoices','Add rate limits to sign-up','Split the billing module','Test the refund flow','Improve image loading']
+P=['storefront','billing-api','mobile-app','docs-site'];mid=datetime.datetime.now().replace(hour=0,minute=0,second=0,microsecond=0)
+hr=datetime.datetime.now().hour
+k=0
+for back in range(13,-1,-1):
+    day=mid-datetime.timedelta(days=back)
+    for _ in range(R.choice([1,2]) if day.weekday()>4 else R.choice([3,4,5])):
+        h=R.choice([9,10,10,11,11,14,14,15,15,16,17,20]);m=R.randint(12,70);s=(day+datetime.timedelta(hours=h,minutes=R.randint(0,50))).timestamp()
+        if s+m*60>now-7200: continue
+        t=T[k%len(T)];p=P[k%4] if R.random()<.8 else 'storefront';k+=1;o=int(m*R.uniform(700,2600));w=R.random()
+        pr=[f'https://github.com/example/{p}/pull/{100+k}'] if R.random()<.5 else []
+        if w<.62: claude(t,p,s,m,o,R.choice(['claude-opus-5-6','claude-opus-5-6','claude-sonnet-5-6']),prs=pr,subs=[('Find every caller','Explore',3,6,5200,True)] if R.random()<.25 else ())
+        elif w<.82: cc(t,p,s,m,o,o*0.00002)
+        else: codex(t,p,s,m,o,None)
+# today: one team of connected agents, and others at work
+A=claude('Plan the checkout redesign','storefront',now-150*60,55,96000,prs=['https://github.com/example/storefront/pull/214','https://github.com/example/storefront/pull/215'],subs=[('Map the current checkout steps','Explore',4,14,21000,True),('Compare three payment forms','general-purpose',6,22,34000,True),('Review the accessibility of each step','general-purpose',20,18,26000,True),('Check how taxes are rounded','Explore',30,12,11000,True)])
+B=claude('Build the new payment form','storefront',now-62*60,61.6,142000,end='running',peer='Plan the checkout redesign',branch='feat/payment-form',cmd='npm test -- payment-form',what='Run the payment form tests',subs=[('Write tests for card errors','general-purpose',12,20,31000,True),('Check the form on small screens','general-purpose',48,13,18000,False)])
+C=claude('Move the billing API to the new tax rules','billing-api',now-48*60,47.6,88000,end='running',peer='Plan the checkout redesign',branch='feat/tax-rules',cmd='go test ./...',what='Test every tax rule',subs=[('Find every place that rounds money','Explore',6,11,12000,True)])
+D=claude('Choose a chart library for reports','mobile-app',now-26*60,18,24000,model='claude-sonnet-5-6',ask=True)
+E=claude('Try the redesign with one page instead','storefront',now-80*60,24,38000,fork=A)
+claude('Send receipts from the queue','billing-api',now-130*60,16,21000,err=True)
+codex('Add offline mode to the mobile app','mobile-app',now-190*60,34,52000,41)
+os.makedirs(H+'/.claude/sessions',exist_ok=True)
+pids=[]
+for s,st in((B,'busy'),(C,'busy'),(D,'waiting')):
+    p=subprocess.Popen(['python3','-c','import time,os\nb=bytearray(os.urandom(1<<20))*%d\ne=time.time()+900\nwhile time.time()<e:\n  sum(range(%d));time.sleep(.05)'%({'busy':190,'waiting':95}[st],{'busy':250000,'waiting':900}[st])],start_new_session=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL);pids.append(p.pid)
+    json.dump({'pid':p.pid,'sessionId':s,'status':st,'waitingFor':'a choice' if st=='waiting' else ''},open(f'{H}/.claude/sessions/{p.pid}.json','w'))
+print('stand-ins:',*pids)
+json.dump({'cachedUsageUtilization':{'fetchedAtMs':int((now-240)*1000),'utilization':{'five_hour':{'utilization':46,'resets_at':iso(now+2.4*3600)},'seven_day':{'utilization':63,'resets_at':iso(now+2.1*86400)}}}},open(H+'/.claude.json','w'))
