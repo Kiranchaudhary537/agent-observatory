@@ -121,3 +121,44 @@ type Snapshot struct {
 	Subscriptions []Subscription `json:"subscriptions"`
 	Counts        Counts         `json:"counts"`
 }
+
+type Usage struct {
+	Input   int64   `json:"input"` // includes cached
+	Output  int64   `json:"output"`
+	Cached  int64   `json:"cached"`
+	CostUSD float64 `json:"costUsd"`
+	Turns   int     `json:"turns"`
+}
+
+// Add adds o to u, or subtracts it when sign is -1.
+func (u *Usage) Add(o Usage, sign int64) {
+	u.Input += sign * o.Input
+	u.Output += sign * o.Output
+	u.Cached += sign * o.Cached
+	u.CostUSD += float64(sign) * o.CostUSD
+	u.Turns += int(sign) * o.Turns
+}
+
+type DaySession struct {
+	ID      string `json:"id"`
+	Harness string `json:"harness"`
+	Title   string `json:"title"`
+	State   string `json:"state"` // now, not at the end of that day
+	Usage   Usage  `json:"usage"`
+}
+
+type ProjectDay struct {
+	Name        string       `json:"name"`
+	Usage       Usage        `json:"usage"`
+	CostMissing int          `json:"costMissing"`
+	Sessions    []DaySession `json:"sessions"`
+}
+
+type Day struct {
+	Date        string       `json:"date"`
+	Sessions    int          `json:"sessions"`
+	Finished    int          `json:"finished"`
+	Usage       Usage        `json:"usage"`
+	CostMissing int          `json:"costMissing"` // logs with usage but no cost
+	Projects    []ProjectDay `json:"projects"`
+}

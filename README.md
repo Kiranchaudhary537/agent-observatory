@@ -8,7 +8,7 @@ go build -o observatory ./cmd/observatory
 ./observatory                 # opens http://127.0.0.1:47831
 ```
 
-Flags: `--addr` (loopback only), `--open=false`, and `--plan go|goat|pro|max` for your
+Flags: `--addr` (loopback only), `--open=false`, `--notify=false`, and `--plan go|goat|pro|max` for your
 Command Code plan. The plan is not stored locally, so the default is `goat`.
 
 ## What it reads
@@ -37,6 +37,21 @@ titles, tool names, times and counts. If a session has no title, its first messa
 
 "Finished" means the agent stopped, not that the work is correct. Tool permission prompts
 are not logged, so a session waiting on one shows as Working and then Your turn.
+
+## Daily summary
+
+Usage is split by local day, so a session that runs overnight counts on both. Statuses are as of
+now, not the end of that day. Claude Code logs only a running cost per session, and sometimes none,
+so its cost is split across days in proportion to output tokens. Claude subagent tokens are not included.
+
+## Notifications
+
+macOS shows a notification when an agent asks a question, wants a plan approved, or fails,
+including on a credit error. Each problem alerts once. Nothing already waiting at startup alerts.
+
+They come from Script Editor, because a plain binary cannot send its own. If none appear, allow
+Script Editor in System Settings > Notifications, and check Focus. Clicking one does not open
+the dashboard.
 
 ## Limits
 

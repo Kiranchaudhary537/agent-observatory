@@ -37,10 +37,11 @@ type fileState struct {
 	adapter adapter
 	path    string
 	session model.Session
-	size    int64     // size when last read
-	offset  int64     // end of the last complete line
-	grewAt  time.Time // last write
-	subs    int       // Claude subagents writing now
+	size    int64                  // size when last read
+	offset  int64                  // end of the last complete line
+	grewAt  time.Time              // last write
+	subs    int                    // Claude subagents writing now
+	days    map[string]model.Usage // by local date
 }
 
 // Collector is filled by the single Run goroutine. mu guards everything below
@@ -50,12 +51,16 @@ type Collector struct {
 	plan     string
 	adapters []adapter
 
+	// Notify, if set before Run, is called when a session starts needing you.
+	Notify func(Alert)
+
 	mu          sync.Mutex
 	files       map[string]*fileState
 	codexTitles map[string]string
 	quotas      quotas
 	version     uint64
 	loaded      bool
+	needing     map[string]string // sessions already alerted, by state
 }
 
 func New(home, plan string) *Collector {
@@ -77,6 +82,7 @@ func (c *Collector) Run(stop <-chan struct{}) {
 	c.loaded = true
 	c.version++
 	c.mu.Unlock()
+	c.alerts(time.Now()) // what is already waiting at startup stays silent
 	debug.FreeOSMemory() // the first full read leaves a large heap behind
 
 	poll := time.NewTicker(pollInterval)
@@ -91,6 +97,11 @@ func (c *Collector) Run(stop <-chan struct{}) {
 			c.poll()
 		case <-disc.C:
 			c.discover()
+		}
+		for _, a := range c.alerts(time.Now()) {
+			if c.Notify != nil {
+				go c.Notify(a)
+			}
 		}
 	}
 }
@@ -157,6 +168,7 @@ func (c *Collector) poll() {
 
 func (fs *fileState) reset() {
 	fs.size, fs.offset = 0, 0
+	fs.days = map[string]model.Usage{}
 	fs.session = model.Session{
 		// Codex replaces this with the ID in its header line.
 		ID:      strings.TrimSuffix(filepath.Base(fs.path), ".jsonl"),
@@ -184,7 +196,9 @@ func (fs *fileState) read(info os.FileInfo) {
 			break
 		}
 		fs.offset += int64(len(line))
+		before := usageOf(&fs.session)
 		fs.adapter.Parse(&fs.session, line)
+		fs.addUsage(before)
 	}
 	if cc, ok := fs.adapter.(adapters.CommandCode); ok && (fs.session.Title == "" || fs.session.GoalDerived) {
 		if title := cc.ReadTitle(fs.path); title != "" {

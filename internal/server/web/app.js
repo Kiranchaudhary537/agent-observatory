@@ -243,6 +243,61 @@
     }).join("");
   }
 
+  // Daily summary
+  const LAST_DAY = 13; // logs older than 14 days are not loaded
+  let daysBack = 0;
+  const cost = (u, missing) => (u.costUsd ? `$${u.costUsd.toFixed(2)}${missing ? " or more" : ""}` : missing ? "cost not logged" : "$0.00");
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const usage = (u) => `${num(u.input)} tokens in (${num(u.cached)} cached), ${num(u.output)} out`;
+
+  async function loadDay(back) {
+    daysBack = Math.min(LAST_DAY, Math.max(0, back));
+    const asked = daysBack;
+    const d = new Date();
+    d.setDate(d.getDate() - daysBack);
+    const date = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+    $("#day-h").textContent = daysBack === 0 ? "Today" : daysBack === 1 ? "Yesterday"
+      : d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+    $("#day-prev").disabled = daysBack === LAST_DAY;
+    $("#day-next").disabled = daysBack === 0;
+    try {
+      const day = await (await fetch("/api/day?date=" + date)).json();
+      if (asked === daysBack) renderDay(day);
+    } catch {
+      $("#day-total").textContent = "Could not load this day. Check that the dashboard is still running.";
+      $("#day-note").textContent = "";
+      $("#day-projects").innerHTML = "";
+    }
+  }
+
+  function renderDay(day) {
+    $("#day-total").textContent = day.sessions
+      ? `${plural(day.sessions, "session")}, ${day.finished} finished. ${usage(day.usage)}. ${cost(day.usage, day.costMissing)}.`
+      : "No agent worked on this day.";
+    $("#day-note").textContent = !day.sessions ? "" : "Costs are estimates at list price, not what your subscription charged."
+      + (day.costMissing ? ` ${plural(day.costMissing, "session")} logged no cost, so the total is incomplete.` : "");
+    $("#day-projects").innerHTML = day.projects.map((p) => `<section>
+      <h3>${esc(p.name)}</h3>
+      <p class="dim">${esc(usage(p.usage))}, ${esc(cost(p.usage, p.costMissing))}</p>
+      <ul>${p.sessions.map((s) => `<li><button data-day-key="${esc(key(s))}">
+        ${status(s)}<span>${esc(s.title)}<span class="dim">${esc(HARNESS[s.harness])}, ${plural(s.usage.turns, "message")} from you, ${num(s.usage.output)} tokens out</span></span>
+      </button></li>`).join("")}</ul>
+    </section>`).join("");
+  }
+
+  $("#day-btn").addEventListener("click", () => {
+    $("#day").showModal();
+    loadDay(0);
+  });
+  $("#day-prev").addEventListener("click", () => loadDay(daysBack + 1));
+  $("#day-next").addEventListener("click", () => loadDay(daysBack - 1));
+  $("#day-projects").addEventListener("click", (e) => {
+    const k = e.target.closest("[data-day-key]")?.dataset.dayKey;
+    if (!k) return;
+    setURL(k, "pushState");
+    showInspector(k); // opens above the summary, so closing it returns here
+  });
+
   // Controls
   function chips(sel, apply) {
     $(sel).addEventListener("click", (e) => {

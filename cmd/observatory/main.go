@@ -16,9 +16,10 @@ import (
 
 func main() {
 	var (
-		addr = flag.String("addr", "127.0.0.1:47831", "loopback listen address")
-		plan = flag.String("plan", envOr("OBSERVATORY_PLAN", "goat"), "Command Code plan for model access")
-		open = flag.Bool("open", true, "open the dashboard in a browser")
+		addr  = flag.String("addr", "127.0.0.1:47831", "loopback listen address")
+		plan  = flag.String("plan", envOr("OBSERVATORY_PLAN", "goat"), "Command Code plan for model access")
+		alert = flag.Bool("notify", true, "show a macOS notification when an agent needs you or fails")
+		open  = flag.Bool("open", true, "open the dashboard in a browser")
 	)
 	flag.Parse()
 
@@ -29,6 +30,9 @@ func main() {
 	home, _ = filepath.EvalSymlinks(home)
 
 	col := collect.New(home, *plan)
+	if *alert {
+		col.Notify = notify
+	}
 	srv, err := server.New(col)
 	if err != nil {
 		fatal(err)

@@ -19,6 +19,7 @@
     <button class="chip" data-value="codex" aria-pressed="false">Codex</button>
   </div>
   <span id="freshness" role="status">Connecting…</span>
+  <button id="day-btn" class="btn">Daily summary</button>
   <button id="models-btn" class="btn">Models</button>
 </header>
 
@@ -81,6 +82,20 @@
   <dl id="insp-facts"></dl>
   <h3>Activity</h3>
   <ol id="insp-events"></ol>
+</dialog>
+
+<dialog id="day" class="drawer" aria-labelledby="day-h">
+  <div class="drawer-head">
+    <h2 id="day-h" aria-live="polite"></h2>
+    <button class="btn" data-close>Close</button>
+  </div>
+  <div class="day-nav">
+    <button id="day-prev" class="btn">Previous day</button>
+    <button id="day-next" class="btn">Next day</button>
+  </div>
+  <p id="day-total"></p>
+  <p id="day-note" class="note"></p>
+  <div id="day-projects"></div>
 </dialog>
 
 <dialog id="models" class="drawer" aria-labelledby="models-h">

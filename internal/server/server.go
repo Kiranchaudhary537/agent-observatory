@@ -29,6 +29,7 @@ func New(col *collect.Collector) (*Server, error) {
 	s.mux.Handle("/", http.FileServer(http.FS(assets)))
 	s.mux.HandleFunc("/api/snapshot", s.snapshot)
 	s.mux.HandleFunc("/api/session", s.session)
+	s.mux.HandleFunc("/api/day", s.day)
 	s.mux.HandleFunc("/api/models", s.models)
 	s.mux.HandleFunc("/api/events", s.events)
 	s.mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +83,17 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(found)
+}
+
+func (s *Server) day(w http.ResponseWriter, r *http.Request) {
+	date := r.URL.Query().Get("date")
+	if _, err := time.Parse("2006-01-02", date); err != nil {
+		http.Error(w, "date must be YYYY-MM-DD", http.StatusBadRequest)
+		return
+	}
+	noStore(w)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s.col.Day(date))
 }
 
 func (s *Server) models(w http.ResponseWriter, r *http.Request) {
