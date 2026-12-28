@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"time"
 
-	"agent-observatory/internal/collect"
-	"agent-observatory/internal/stop"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/collect"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/stop"
 )
 
 //go:embed all:web

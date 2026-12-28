@@ -9,7 +9,7 @@ import (
 	"os/exec"
 	"time"
 
-	"agent-observatory/internal/collect"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/collect"
 )
 
 // notify passes the text as arguments, never as script, because goals can

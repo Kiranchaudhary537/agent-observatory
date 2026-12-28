@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"agent-observatory/internal/model"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/model"
 )
 
 var planRank = map[string]int{"go": 1, "goat": 2, "pro": 3, "max": 4}

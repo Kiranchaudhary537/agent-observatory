@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"agent-observatory/internal/model"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/model"
 )
 
 type Codex struct{ Root string }

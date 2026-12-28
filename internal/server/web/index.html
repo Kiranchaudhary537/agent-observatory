@@ -41,6 +41,7 @@
     <div class="menu-body" id="projects-list" role="group" aria-label="Projects to show"></div>
   </details>
   <input id="search" type="search" placeholder="Search, or press /" aria-label="Search goals, projects, branches, models and statuses" autocomplete="off">
+  <button id="follow" class="btn follow" aria-label="Stop following" hidden></button>
   <button id="clear" class="btn" hidden>Clear filters</button>
 </div>
 
@@ -171,6 +172,7 @@
     <button id="stop-btn" class="btn danger" hidden>Stop session</button>
   </div>
   <p id="open-note" class="note"></p>
+  <div class="tools find" id="show-in" role="group" aria-labelledby="show-h"><span class="dim" id="show-h">Show it in</span></div>
   <p id="stop-result" role="status"></p>
   <section id="insp-live" aria-labelledby="live-h" hidden><h3 id="live-h">Running now</h3><div></div></section>
   <section id="insp-result" aria-labelledby="result-h" hidden><h3 id="result-h">Results</h3><div></div></section>
@@ -197,6 +199,7 @@
   <div class="tools">
     <button id="day-prev" class="btn">Previous day</button>
     <button id="day-next" class="btn">Next day</button>
+    <button id="day-time" class="btn">Show in Timeline</button>
   </div>
   <p id="day-total" class="lead"></p>
   <p id="day-note" class="note"></p>

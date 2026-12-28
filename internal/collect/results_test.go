@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"agent-observatory/internal/adapters"
-	"agent-observatory/internal/model"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/adapters"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/model"
 )
 
 func shell(ago time.Duration, id, command string) string {

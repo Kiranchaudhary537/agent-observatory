@@ -31,7 +31,7 @@ let open = null; // key of the session in the inspector
 let detail = null;
 
 // The URL holds the view and every filter, so a reload or a bookmark keeps them.
-const DEFAULTS = { view: "overview", days: "7", tool: "all", q: "", status: "", on: "", sort: "last", dir: "desc", metric: "output" };
+const DEFAULTS = { view: "overview", days: "7", tool: "all", q: "", status: "", on: "", at: "", sort: "last", dir: "desc", metric: "output" };
 const state = Object.fromEntries(Object.entries(DEFAULTS).map(([k, v]) => [k, new URL(location.href).searchParams.get(k) ?? v]));
 function set(changes) {
   Object.assign(state, changes);
@@ -177,9 +177,49 @@ function render() {
   if (state.view === "timeline") renderTimeline(sel);
   if (state.view === "connections") renderConnections(sel);
   if (state.view === "table") renderTable(sel);
+  follow();
   arrive();
   if (open) refreshInspector();
 }
+
+// Following. One session or subagent stays marked on every screen until you stop.
+let seek = Boolean(state.at); // bring it into view once, when it is drawn
+function follow() {
+  const s = state.at && find(state.at);
+  $("#follow").hidden = !s;
+  $("#follow").textContent = s ? `Following “${s.title.length > 32 ? s.title.slice(0, 31) + "…" : s.title}”  ×` : "";
+  $("#follow").setAttribute("aria-label", s ? `Stop following ${s.title}` : "Stop following");
+  const marks = s ? [...document.querySelectorAll(`main [data-key="${CSS.escape(state.at)}"]`)].map((el) => el.closest(".lane-row") || el) : [];
+  document.querySelectorAll(".here").forEach((el) => { if (!marks.includes(el)) el.classList.remove("here"); });
+  marks.forEach((el) => el.classList.add("here"));
+  const seen = marks.find((el) => el.offsetParent);
+  if (!seek || !seen) return;
+  seek = false;
+  seen.scrollIntoView({ block: "center", inline: "center", behavior: calm.matches ? "auto" : "smooth" });
+}
+$("#follow").addEventListener("click", () => {
+  set({ at: "" });
+  $("#search").focus();
+});
+const PLACES = [["board", "Board"], ["timeline", "Timeline"], ["connections", "Connections"], ["table", "Table"]];
+// Only sessions are on the board and in the table; only connected ones are drawn as connections.
+const placesOf = (s) => PLACES.filter(([v]) => (v === "timeline" ? true
+  : v === "connections" ? s.of || network?.subagents.some((a) => a.session === key(s)) || network?.links.some((l) => l.from === key(s) || l.to === key(s))
+  : !s.of));
+$("#show-in").addEventListener("click", (e) => {
+  const view = e.target.closest("[data-place]")?.dataset.place;
+  const s = view && find(open);
+  if (!s) return;
+  if (s.of) (view === "timeline" ? opened : expanded).add(s.of);
+  const top = s.of ? find(s.of) : s;
+  // Drop whatever would keep it off the screen.
+  const fits = matches(top) && (!state.status || STATS[state.status](top));
+  const days = new Date(s.lastEvent) >= since(Number(state.days)) ? state.days : "14";
+  seek = true;
+  $("#inspector").close();
+  if (!fits) $("#search").value = "";
+  set({ view, at: key(s), on: "", days, ...(fits ? {} : { q: "", status: "", tool: "all" }) });
+});
 
 // Projects menu. Hiding a project removes it from every view and total.
 function renderProjectsMenu() {
@@ -798,6 +838,8 @@ function fillInspector(s) {
   $("#insp-title").textContent = s.title;
   $("#parent-btn").hidden = !s.of;
   $("#hide-btn").textContent = hidden.has(projectOf(s)) ? "Show this project" : "Hide this project";
+  const now = `<span class="dim" id="show-h">Show it in</span>` + placesOf(s).map(([v, name]) => `<button class="btn" data-place="${v}">${name}</button>`).join("");
+  put("#show-in", now);
   fillLive(s);
   fillResult(s);
   $("#insp-note").textContent = s.of ? `A subagent of “${find(s.of)?.title}”.${s.state === "running" && s.activity ? ` ${s.activity}.` : ""}` : `${doing(s)}. ${s.stuck ? "It may still be fine, for example during a long build." : BASIS[s.stateBasis] || ""}` +
@@ -927,6 +969,11 @@ function showDay(back) {
 $("#day-btn").addEventListener("click", () => snap && showDay(0));
 $("#day-prev").addEventListener("click", () => showDay(daysBack + 1));
 $("#day-next").addEventListener("click", () => showDay(daysBack - 1));
+$("#day-time").addEventListener("click", () => {
+  $("#day").close();
+  const days = midnight(daysBack) >= since(Number(state.days)) ? state.days : "14";
+  set({ view: "timeline", on: dateOf(midnight(daysBack)), days });
+});
 $("#day-projects").addEventListener("click", (e) => {
   const k = e.target.closest("[data-day-key]")?.dataset.dayKey;
   if (!k) return;
@@ -938,6 +985,7 @@ $("#day-projects").addEventListener("click", (e) => {
 for (const [id, field] of [["#view-tabs", "view"], ["#range-chips", "days"], ["#harness-chips", "tool"], ["#metric", "metric"]]) {
   $(id).addEventListener("click", (e) => {
     const value = e.target.closest("button")?.dataset.value;
+    if (field === "view") seek = Boolean(state.at);
     if (value) set(field === "days" ? { days: value, on: "" } : { [field]: value });
   });
 }

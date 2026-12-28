@@ -99,7 +99,7 @@ button.readout[aria-pressed="true"] { background: var(--raise); box-shadow: inse
 /* Panels: one cut corner, no borders, no nesting */
 .overview {
   display: grid; gap: 12px; padding-bottom: 40px;
-  grid-template: "terrain terrain side" auto "trend trend side" auto "projects used used" auto / minmax(0, 1fr) minmax(0, 0.35fr) minmax(300px, 380px);
+  grid-template: "terrain terrain side" auto "trend trend side" 1fr "projects used used" auto / minmax(0, 1fr) minmax(0, 0.35fr) minmax(300px, 380px);
 }
 .panel { min-width: 0; padding: 16px 20px 20px; background: linear-gradient(225deg, transparent 12px, var(--panel) 12.5px); }
 .side { grid-area: side; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
@@ -204,6 +204,11 @@ button.readout[aria-pressed="true"] { background: var(--raise); box-shadow: inse
 .card .meta { justify-content: space-between; }
 ::view-transition-group(*) { animation-duration: 0.5s; animation-timing-function: var(--ease); }
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+
+/* Following */
+.follow { border-color: var(--accent); color: var(--accent); }
+.find { align-items: center; margin-top: 12px; }
+.here { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--raise); }
 
 /* Projects menu */
 .menu { position: relative; }

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"agent-observatory/internal/adapters"
-	"agent-observatory/internal/model"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/adapters"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/model"
 )
 
 type reading struct {

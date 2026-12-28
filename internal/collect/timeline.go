@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	"agent-observatory/internal/model"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/model"
 )
 
 // addSpan records what the session was doing between its last two log lines.

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"agent-observatory/internal/model"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/model"
 )
 
 func ts(ago time.Duration) string { return time.Now().Add(-ago).UTC().Format(time.RFC3339Nano) }

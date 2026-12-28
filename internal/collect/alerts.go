@@ -5,7 +5,7 @@ import (
 	"math"
 	"time"
 
-	"agent-observatory/internal/model"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/model"
 )
 
 // alertWithin stops old problems from alerting when their log is first loaded.

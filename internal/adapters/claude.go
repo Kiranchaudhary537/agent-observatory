@@ -3,7 +3,7 @@ package adapters
 import (
 	"strings"
 
-	"agent-observatory/internal/model"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/model"
 )
 
 type Claude struct{ Root string }

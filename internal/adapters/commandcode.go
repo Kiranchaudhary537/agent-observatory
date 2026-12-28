@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"agent-observatory/internal/model"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/model"
 )
 
 const noCredits = "Insufficient credits"

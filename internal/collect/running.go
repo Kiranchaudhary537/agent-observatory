@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"agent-observatory/internal/model"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/model"
 )
 
 type process struct {

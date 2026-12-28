@@ -4,7 +4,7 @@ import (
 	"sort"
 	"time"
 
-	"agent-observatory/internal/model"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/model"
 )
 
 const hourFormat = "2006-01-02T15"

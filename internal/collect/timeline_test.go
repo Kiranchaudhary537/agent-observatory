@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"agent-observatory/internal/model"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/model"
 )
 
 func toolResult(ago time.Duration, failed bool, text string) string {

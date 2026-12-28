@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"agent-observatory/internal/model"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/model"
 )
 
 const maxGoalLen = 96

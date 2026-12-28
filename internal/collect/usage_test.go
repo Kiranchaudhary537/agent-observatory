@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"agent-observatory/internal/model"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/model"
 )
 
 // total adds up the hours that start with prefix.

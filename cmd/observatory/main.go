@@ -10,9 +10,9 @@ import (
 	"syscall"
 	"time"
 
-	"agent-observatory/internal/collect"
-	"agent-observatory/internal/server"
-	"agent-observatory/internal/stop"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/collect"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/server"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/stop"
 )
 
 func main() {

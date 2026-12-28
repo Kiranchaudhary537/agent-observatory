@@ -1,13 +1,41 @@
 # Agent Observatory
 
-A dashboard for Command Code, Claude Code and Codex sessions on this Mac. It only reads,
+A dashboard for Command Code, Claude Code and Codex sessions on your own computer. It only reads,
 except for one action: stopping a Claude Code session.
 One Go binary, no dependencies. It listens on loopback only.
 
+![Overview: a 3D chart of tokens per hour, and what is running or waiting](docs/overview.jpg)
+
+![Connections: sessions and the subagents they handed work to](docs/connections.jpg)
+
+![Timeline: when each session worked and waited](docs/timeline.jpg)
+
+The pictures show invented data.
+
+## Install
+
+You need [Go](https://go.dev/dl/) 1.23 or newer, and at least one of the three tools. There is no account and
+nothing to set up: it finds the session logs in your home folder.
+
+```sh
+go install github.com/Kiranchaudhary537/agent-observatory/cmd/observatory@latest
+~/go/bin/observatory          # opens http://127.0.0.1:47831
+```
+
+Or from a copy of this repository:
+
 ```sh
 go build -o observatory ./cmd/observatory
-./observatory                 # opens http://127.0.0.1:47831
+./observatory
 ```
+
+| System | State |
+| --- | --- |
+| macOS | Works. This is where it is made and tested |
+| Linux | Builds, but has not been tested. Alerts need `notify-send` |
+| Windows | Does not build |
+
+It looks only in the default folders below, so a moved one (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) is not found.
 
 Flags: `--addr` (loopback only), `--open=false`, `--notify=false`, and `--plan go|goat|pro|max` for your
 Command Code plan. The plan is not stored locally, so the default is `goat`.
@@ -71,6 +99,9 @@ one waiting on a permission prompt shows as Working and then Your turn.
 
 Click a session or a subagent for its details. **All projects** hides projects from every view and total in this
 browser; their alerts still arrive.
+
+**Show it in** takes an open session or subagent to another view, where it is marked. It stays marked as you
+switch views, until you stop following it. The daily summary can open its day in the timeline.
 
 The view and filters are kept in the address, so a bookmark restores them. The page is dark only.
 
@@ -148,3 +179,7 @@ launchctl bootout gui/$(id -u)/local.agent-observatory        # stop until next 
 ```
 
 Delete the plist to turn it off for good.
+
+## License
+
+[MIT](LICENSE)
