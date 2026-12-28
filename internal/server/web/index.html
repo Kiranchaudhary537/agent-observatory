@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Agent Observatory</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cellipse cx='8' cy='8' rx='7' ry='3.5' fill='none' stroke='%233dd6c6' stroke-width='1.5'/%3E%3Ccircle cx='8' cy='11.5' r='2.5' fill='%233dd6c6'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <h1>Agent Observatory</h1>
+  <input id="search" type="search" placeholder="Search goals, projects, models (press /)" aria-label="Search sessions" autocomplete="off">
+  <div class="chips" id="harness-chips" role="group" aria-label="Harness">
+    <button class="chip" data-value="all" aria-pressed="true">All</button>
+    <button class="chip" data-value="command-code" aria-pressed="false">Command Code</button>
+    <button class="chip" data-value="claude-code" aria-pressed="false">Claude Code</button>
+    <button class="chip" data-value="codex" aria-pressed="false">Codex</button>
+  </div>
+  <span id="freshness" role="status">Connecting…</span>
+  <button id="models-btn" class="btn">Models</button>
+</header>
+
+<div class="summary" role="group" aria-label="Filter by status">
+  <button class="stat" data-stat="active" aria-pressed="false"><b id="n-active">0</b> active</button>
+  <button class="stat" data-stat="attention" aria-pressed="false"><b id="n-attention">0</b> need you</button>
+  <button class="stat" data-stat="finished" aria-pressed="false"><b id="n-finished">0</b> finished today</button>
+  <button class="stat" data-stat="quota"><b id="n-quota">0</b> at their limit</button>
+</div>
+
+<div class="layout">
+  <main>
+    <section id="now" aria-labelledby="now-h">
+      <h2 id="now-h">Now</h2>
+      <div id="now-list" class="deck"></div>
+      <p id="now-empty" class="empty" hidden></p>
+    </section>
+    <section id="recent" aria-labelledby="recent-h">
+      <div class="section-row">
+        <h2 id="recent-h">Recent</h2>
+        <div class="chips" id="range-chips" role="group" aria-label="Time range">
+          <button class="chip" data-value="1" aria-pressed="true">24 hours</button>
+          <button class="chip" data-value="7" aria-pressed="false">7 days</button>
+          <button class="chip" data-value="14" aria-pressed="false">14 days</button>
+        </div>
+      </div>
+      <table id="recent-table">
+        <thead><tr><th>Status</th><th>Goal</th><th class="col-harness">Harness</th><th class="col-project">Project</th><th>Last activity</th></tr></thead>
+        <tbody id="recent-body"></tbody>
+      </table>
+      <p id="recent-empty" class="empty" hidden></p>
+    </section>
+  </main>
+
+  <aside>
+    <!-- Repeats the session lists as a picture, so assistive tech skips it. -->
+    <div class="sky" id="sky" aria-hidden="true">
+      <div class="disc" id="disc">
+        <i class="ring" style="--r:34%"></i><i class="ring" style="--r:62%"></i><i class="ring" style="--r:90%"></i>
+        <span class="hour" style="--x:50%;--y:103%">now</span>
+        <span class="hour" style="--x:-3%;--y:50%">6h ago</span>
+        <span class="hour" style="--x:50%;--y:-4%">12h</span>
+        <span class="hour" style="--x:103%;--y:50%">18h</span>
+        <div id="dots"></div>
+      </div>
+      <p>Last 24 hours. Inner ring Command Code, middle Claude Code, outer Codex.</p>
+    </div>
+    <h2 id="subs-h" tabindex="-1">Subscriptions</h2>
+    <div id="subs"></div>
+  </aside>
+</div>
+
+<dialog id="inspector" class="drawer" aria-labelledby="insp-title">
+  <div class="drawer-head">
+    <span id="insp-state"></span>
+    <button class="btn" data-close>Close</button>
+  </div>
+  <h2 id="insp-title"></h2>
+  <p id="insp-note" class="note"></p>
+  <dl id="insp-facts"></dl>
+  <h3>Activity</h3>
+  <ol id="insp-events"></ol>
+</dialog>
+
+<dialog id="models" class="drawer" aria-labelledby="models-h">
+  <div class="drawer-head">
+    <h2 id="models-h">Models</h2>
+    <button class="btn" data-close>Close</button>
+  </div>
+  <p class="note">What your Command Code <span id="models-plan"></span> plan can use. Prices are per million tokens, input then output.</p>
+  <input id="models-search" type="search" placeholder="Filter by name, or type free, open, locked" aria-label="Filter models" autocomplete="off">
+  <p id="models-count" class="note" role="status"></p>
+  <table>
+    <thead><tr><th>Model</th><th>Context</th><th>Price</th><th>Access</th></tr></thead>
+    <tbody id="models-body"></tbody>
+  </table>
+</dialog>
+
+<script src="app.js" defer></script>
+</body>
+</html>

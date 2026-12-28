@@ -1,0 +1,73 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"agent-observatory/internal/collect"
+	"agent-observatory/internal/server"
+)
+
+func main() {
+	var (
+		addr = flag.String("addr", "127.0.0.1:47831", "loopback listen address")
+		plan = flag.String("plan", envOr("OBSERVATORY_PLAN", "goat"), "Command Code plan for model access")
+		open = flag.Bool("open", true, "open the dashboard in a browser")
+	)
+	flag.Parse()
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fatal(err)
+	}
+	home, _ = filepath.EvalSymlinks(home)
+
+	col := collect.New(home, *plan)
+	srv, err := server.New(col)
+	if err != nil {
+		fatal(err)
+	}
+	ln, err := server.Listen(*addr)
+	if err != nil {
+		fatal(err)
+	}
+
+	stop := make(chan struct{})
+	go col.Run(stop)
+
+	url := "http://" + *addr
+	fmt.Printf("Agent Observatory\n  %s\n  read-only · loopback only · Ctrl+C to stop\n", url)
+	if *open {
+		go openBrowser(url)
+	}
+
+	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sig
+		close(stop)
+		_ = httpSrv.Close()
+	}()
+	if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
+		fatal(err)
+	}
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func fatal(err error) {
+	fmt.Fprintln(os.Stderr, "observatory:", err)
+	os.Exit(1)
+}
