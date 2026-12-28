@@ -1,7 +1,7 @@
 # Agent Observatory
 
 A dashboard for Command Code, Claude Code and Codex sessions on your own computer. It only reads,
-except for one action: stopping a Claude Code session.
+except for two actions you start yourself: stopping a Claude Code session, and replying to a closed one.
 One Go binary, no dependencies. It listens on loopback only.
 
 ![Overview: a 3D chart of tokens per hour, and what is running or waiting](docs/overview.jpg)
@@ -9,6 +9,12 @@ One Go binary, no dependencies. It listens on loopback only.
 ![Connections: sessions and the subagents they handed work to](docs/connections.jpg)
 
 ![Timeline: when each session worked and waited](docs/timeline.jpg)
+
+![Messages: what each of your messages cost, and a search through every conversation](docs/messages.jpg)
+
+![A conversation, with every command and its result](docs/conversation.jpg)
+
+![Risky actions: force pushes, deletions and discarded changes](docs/risks.jpg)
 
 The pictures show invented data, made by [docs/sample-data.py](docs/sample-data.py).
 
@@ -55,13 +61,17 @@ Command Code plan. The plan is not stored locally, so the default is `goat`.
 | `~/Library/Application Support/Claude/claude-code-sessions` | Only chat IDs and which chat started which, to open and connect them |
 | `~/.claude.json` | Only the cached usage limits; account fields are ignored |
 | `git log` in the repositories your sessions used | Commit titles, times and changed files, never their contents |
-| `ps` | CPU, memory and names of programs that open sessions started |
+| `git worktree list` in those repositories | Extra folders left behind |
+| `ps`, `lsof` | CPU, memory, ports and commands of programs that sessions started or that run in your projects |
 | `~/.commandcode/cache/model-catalog`, `config.json` | Model list, prices, starred models |
 
-It never writes to these, opens `auth.json`, or makes a network request. The browser gets
-titles, tool names, times and counts, the command running now (cut to 400 characters), and the names of
-changed files. If a session has no title, its first message (cut to 96 characters) is the goal. No other
-transcript text is sent.
+It never writes to these, opens `auth.json`, or makes a network request itself. A reply you send runs Claude Code,
+which does all of that as usual.
+
+The full text of a conversation is read from its log when you open it or search, and is not kept. The rest of the
+page gets titles, your messages cut to 96 characters, commands cut to 400, tool names, times and counts. Anything
+that looks like a password, key or token is hidden everywhere, but an unusual one can still show, so take care
+when you share your screen.
 
 ## What a status means
 
@@ -100,6 +110,11 @@ one waiting on a permission prompt shows as Working and then Your turn.
 - **Connections**: which sessions and subagents worked together. Sessions are joined when one was forked from,
   started by, or sent messages to another, and each session shows the subagents it handed work to.
 - **Table**: every session, sortable by any column.
+- **Messages**: what each of your messages cost, with the work and subagents that followed it, and a search through
+  every conversation of the last 14 days.
+- **Hidden work**: commands running in the background, messages waiting in line, programs left running in your
+  projects, and extra Git worktrees. It only lists them.
+- **Risky actions**: force pushes, deletions, discarded changes, dropped data, merges, edits outside the project.
 
 Click a session or a subagent for its details. **All projects** hides projects from every view and total in this
 browser; their alerts still arrive.
@@ -113,7 +128,8 @@ The view and filters are kept in the address, so a bookmark restores them. The p
 
 Usage is split by local day, so a session that runs overnight counts on both. Statuses are as of
 now, not the end of that day. Claude Code logs only a running cost per session, and sometimes none,
-so its cost is split across days in proportion to output tokens.
+so its cost is split across days and messages by the tokens used, weighted by what each kind costs.
+Models are weighted alike, so work by a cheaper subagent looks somewhat dearer than it was.
 
 ## What a session is doing and what it made
 
@@ -129,6 +145,23 @@ so its cost is split across days in proportion to output tokens.
 Open a session and choose **Open in Claude app** or **Open in VS Code**, or copy the command that resumes it in
 a terminal. A chat that is already running gets no command, because two copies would write to one chat.
 The Command Code app cannot open a chat by link, so those sessions have only the command.
+
+## Reading and answering a conversation
+
+Open a session or subagent and choose **Read conversation**. It shows your messages, also those sent while it was
+working, the replies, every command with its result, the system prompt, and what was sent automatically. It
+follows a running session. Most of Claude's thinking is logged empty, so little of it can be shown.
+
+A Claude Code session that is not open anywhere can be answered there. The dashboard runs `claude --print --resume` in
+the session's folder, with your message as input.
+
+- It uses the default permission mode. What your settings do not already allow is refused, and nobody is asked.
+- It refuses a session that is open elsewhere, because two copies would write to one chat.
+- Two replies can run at once, each for up to 30 minutes, and you can stop them. They end when the dashboard quits.
+- Only the dashboard's own page can ask for it. Each one is logged to stderr, without its text.
+
+A question or permission prompt in an open session has to be answered in its own app. Codex and Command Code
+sessions cannot be answered here.
 
 ## Stopping a session
 
@@ -149,7 +182,8 @@ Codex shares one process between chats, and Command Code records no process, so 
 macOS shows a notification when an agent asks a question, wants a plan or a permission approved, ends its
 reply with a question, or fails. It also warns when a plan reaches 80% of a limit, or would run out before
 the reset at the pace so far. It also warns when
-an agent may be stuck. Each problem alerts once. Nothing already waiting at startup alerts.
+an agent may be stuck, or did something hard to undo: a force push, a folder deleted outside the project, dropped
+database tables, a deleted repository, or a script run straight from the internet. Each problem alerts once. Nothing already waiting at startup alerts.
 
 They come from Script Editor, because a plain binary cannot send its own. If none appear, press **Test alert** on the page, then allow
 Script Editor in System Settings > Notifications, and check Focus. Clicking one does not open
@@ -165,6 +199,9 @@ the dashboard.
 - Timeline times come from the gaps between log lines, so they are close, not exact.
 - A forecast extends the average pace from the start of the window to the last reading. It appears once
   5% is used and 5% of the time has passed. The reading can be hours old, and use elsewhere counts too.
+- Risky actions are found by reading commands as text. What a script does inside itself is missed, and so are
+  Codex edits outside the project.
+- A background command counts as running when its session is open and has a program that started at that time.
 - Quotas are the last value each harness saved, with its age shown. Claude Code refreshes
   its own only now and then. Command Code saves none, so only credit errors appear.
 - "Cost at list price" is not what a subscription charges you.

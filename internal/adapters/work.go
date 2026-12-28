@@ -43,6 +43,7 @@ func callOf(id, tool string, input json.RawMessage) model.Call {
 func started(s *model.Session, t time.Time, calls []model.Call) {
 	for _, c := range calls {
 		c.At = t
+		noteRisks(s, t, c)
 		s.Pending = append(s.Pending, c)
 	}
 }
@@ -55,6 +56,9 @@ func ended(s *model.Session, t time.Time, answers []answer, changed ...string) {
 			continue
 		}
 		c := s.Pending[i]
+		for j := len(s.Risks) - 1; j >= 0 && s.Risks[j].Call == c.ID; j-- {
+			s.Risks[j].Result = map[bool]string{true: "failed", false: "done"}[a.bad]
+		}
 		s.Pending = slices.Delete(slices.Clone(s.Pending), i, i+1) // copies of the session share the old one
 		if commits.MatchString(c.Command) {
 			s.GitRuns = append(s.GitRuns, model.GitRun{Text: c.Command, From: c.At, To: t})

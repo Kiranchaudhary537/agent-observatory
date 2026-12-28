@@ -18,6 +18,9 @@
     <button data-value="timeline" aria-pressed="false">Timeline</button>
     <button data-value="connections" aria-pressed="false">Connections</button>
     <button data-value="table" aria-pressed="false">Table</button>
+    <button data-value="messages" aria-pressed="false">Messages</button>
+    <button data-value="hidden" aria-pressed="false">Hidden work</button>
+    <button data-value="risks" aria-pressed="false">Risky actions</button>
   </nav>
   <span id="freshness" role="status">Connecting…</span>
   <button id="day-btn" class="btn">Daily summary</button>
@@ -152,6 +155,47 @@
       <tbody id="rows"></tbody>
     </table>
   </div>
+  <div id="view-messages" class="split" hidden>
+    <section class="panel" aria-labelledby="prompts-h">
+      <div class="panel-head">
+        <h2 id="prompts-h">What each message cost</h2>
+        <div class="seg" id="prompt-sort" role="group" aria-label="Order">
+          <button data-value="cost" aria-pressed="true">Most costly</button>
+          <button data-value="latest" aria-pressed="false">Latest</button>
+        </div>
+      </div>
+      <p class="note" id="prompts-note"></p>
+      <div id="prompts" class="list"></div>
+      <button class="btn" id="prompts-more" hidden>Show more</button>
+    </section>
+    <section class="panel" aria-labelledby="find-h">
+      <h2 id="find-h">Search every conversation</h2>
+      <form id="find" role="search"><input type="search" id="find-text" placeholder="Words in any message, command or result" aria-label="Search every conversation" autocomplete="off"><button class="btn">Search</button></form>
+      <p class="note" id="find-note" role="status">Finds messages from the last 14 days that hold all your words.</p>
+      <div id="found" class="list"></div>
+    </section>
+  </div>
+
+  <div id="view-hidden" class="split" hidden>
+    <section class="panel" aria-labelledby="bg-h"><h2 id="bg-h">Background commands</h2><p class="note" id="bg-note"></p><div id="bg" class="list"></div></section>
+    <section class="panel" aria-labelledby="prog-h"><h2 id="prog-h">Programs left in your projects</h2><p class="note">Programs that no app or terminal owns, and those that listen on a port. The dashboard does not stop them.</p><div id="progs" class="list"></div></section>
+    <section class="panel" aria-labelledby="queue-h"><h2 id="queue-h">Messages waiting in line</h2><p class="note">Sent to an agent that is still busy with something else.</p><div id="queue" class="list"></div></section>
+    <section class="panel" aria-labelledby="trees-h"><h2 id="trees-h">Extra Git folders</h2><p class="note">Worktrees of your repositories. Agents often make one and leave it.</p><div id="trees" class="list"></div></section>
+  </div>
+
+  <section id="view-risks" class="panel risks" aria-labelledby="risks-h" hidden>
+    <div class="panel-head">
+      <h2 id="risks-h">Risky actions</h2>
+      <div class="seg" id="risk-level" role="group" aria-label="Show">
+        <button data-value="all" aria-pressed="true">All</button>
+        <button data-value="severe" aria-pressed="false">Hard to undo</button>
+      </div>
+    </div>
+    <p class="note">Found by reading each command. What a script does inside itself is not seen. You get an alert for the ones that are hard to undo.</p>
+    <p class="legend" id="risk-kinds"></p>
+    <div id="risks" class="list"></div>
+    <button class="btn" id="risks-more" hidden>Show more</button>
+  </section>
   <p id="none" class="empty" hidden></p>
 </main>
 
@@ -165,7 +209,8 @@
   <h2 id="insp-title"></h2>
   <p id="insp-note" class="note"></p>
   <div class="tools actions">
-    <a id="open-link" class="btn go" hidden></a>
+    <button id="talk-btn" class="btn go">Read conversation</button>
+    <a id="open-link" class="btn" hidden></a>
     <button id="copy-cmd" class="btn" hidden>Copy resume command</button>
     <button id="parent-btn" class="btn" hidden>Open its session</button>
     <button id="hide-btn" class="btn">Hide this project</button>
@@ -179,6 +224,32 @@
   <dl id="insp-facts"></dl>
   <h3>Activity</h3>
   <ol id="insp-events"></ol>
+</dialog>
+
+<dialog id="talk" class="drawer talk" aria-labelledby="talk-h">
+  <div class="drawer-head">
+    <h2 id="talk-h"></h2>
+    <button class="btn" data-close>Close</button>
+  </div>
+  <div class="tools talk-tools">
+    <label><input type="checkbox" id="talk-tool" checked>Commands and results</label>
+    <label><input type="checkbox" id="talk-auto" checked>Thinking and automatic messages</label>
+    <button class="btn" id="talk-latest">Go to latest</button>
+  </div>
+  <p class="note">Anything that looks like a password or key is hidden, but this is not perfect.</p>
+  <p class="note" id="talk-note" role="status"></p>
+  <button class="btn" id="talk-earlier" hidden>Show earlier messages</button>
+  <div id="talk-list"></div>
+  <button class="btn" id="talk-later" hidden>Show later messages</button>
+  <form id="reply" hidden>
+    <label for="reply-text"><b>Reply</b></label>
+    <textarea id="reply-text" rows="3" maxlength="8000" required></textarea>
+    <p class="note">Claude Code continues this chat in its folder and uses your plan. Anything your settings do not already allow is refused.</p>
+    <button class="btn go">Send reply</button>
+  </form>
+  <p id="reply-why" class="note"></p>
+  <p id="reply-result" role="status"></p>
+  <button class="btn danger" id="reply-stop" hidden>Stop this reply</button>
 </dialog>
 
 <dialog id="stop" class="confirm" aria-labelledby="stop-h" aria-describedby="stop-where stop-note">

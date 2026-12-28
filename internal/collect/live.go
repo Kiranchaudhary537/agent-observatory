@@ -70,6 +70,7 @@ func (c *Collector) Live() map[string]*model.Live {
 
 type psRow struct {
 	pid, parent int
+	path        string
 	model.Program
 }
 
@@ -89,7 +90,7 @@ func parsePS(text string) psTree {
 		parent, _ := strconv.Atoi(f[1])
 		kb, _ := strconv.ParseInt(f[2], 10, 64)
 		cpu, _ := strconv.ParseFloat(f[3], 64)
-		t.rows[pid] = psRow{pid, parent, model.Program{Name: filepath.Base(strings.Join(f[5:], " ")), CPU: cpu, Memory: kb << 10, For: f[4]}}
+		t.rows[pid] = psRow{pid, parent, strings.Join(f[5:], " "), model.Program{Name: filepath.Base(strings.Join(f[5:], " ")), CPU: cpu, Memory: kb << 10, For: f[4]}}
 		t.children[parent] = append(t.children[parent], pid)
 	}
 	return t

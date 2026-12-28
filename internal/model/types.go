@@ -63,8 +63,111 @@ type Session struct {
 	Asked       bool            `json:"-"` // its last reply ends with a question
 	UsageID     string          `json:"-"`
 	UsageCounts [3]int64        `json:"-"`
+	UsageWeight float64         `json:"-"`
 	NoCreditsAt time.Time       `json:"-"`
 	RepliedAt   time.Time       `json:"-"`
+	Weight      float64         `json:"-"` // of its tokens, by what each kind costs
+	Prompt      string          `json:"-"` // your latest message, shortened
+	MidTurn     int             `json:"-"` // of Turns, those sent while it was working
+	Steps       int             `json:"-"` // tools used
+	Queued      int             `json:"-"` // messages waiting for it to finish
+	Risks       []Risk          `json:"-"`
+	Background  []Background    `json:"-"`
+}
+
+// Message is one entry of a conversation.
+type Message struct {
+	At   time.Time `json:"at"`
+	Kind string    `json:"kind"` // prompt | auto | system | reply | thinking | tool | result | note
+	From string    `json:"from,omitempty"`
+	Text string    `json:"text"`
+	What string    `json:"what,omitempty"` // for a tool: the agent's own words, or the file
+	Call string    `json:"call,omitempty"` // joins a tool to its result
+	Bad  bool      `json:"bad,omitempty"`
+	Cut  int       `json:"cut,omitempty"` // characters left out
+}
+
+// Page is a stretch of a conversation. From and To are places in its log.
+type Page struct {
+	Messages []Message `json:"messages"`
+	From     int64     `json:"from"`
+	To       int64     `json:"to"`
+	End      bool      `json:"end"` // nothing comes after To yet
+}
+
+// Prompt is one message of yours and what the work after it used.
+type Prompt struct {
+	Session string    `json:"session"` // harness:id
+	At      time.Time `json:"at"`
+	Text    string    `json:"text"`
+	Offset  int64     `json:"offset"` // in the session's log
+	Steps   int       `json:"steps"`
+	Agents  int       `json:"agents"` // subagents started
+	Usage
+}
+
+// Risk is an action that could destroy something or reach outside its project.
+type Risk struct {
+	Session  string    `json:"session"`
+	Subagent string    `json:"subagent,omitempty"`
+	Call     string    `json:"-"`
+	At       time.Time `json:"at"`
+	Kind     string    `json:"kind"`
+	Severe   bool      `json:"severe"`
+	Command  string    `json:"command"`
+	Result   string    `json:"result"` // done | failed | "" while unknown
+}
+
+// Background is a command a session left running while it went on.
+type Background struct {
+	ID      string    `json:"id"`
+	Session string    `json:"session"`
+	What    string    `json:"what,omitempty"`
+	Command string    `json:"command"`
+	At      time.Time `json:"at"`
+	Left    time.Time `json:"-"` // when the session went on without it
+	Ended   bool      `json:"-"`
+}
+
+// Leftover is a program working in a project that no app or terminal owns, or that serves a port.
+type Leftover struct {
+	PID     int    `json:"pid"`
+	Command string `json:"command"`
+	Folder  string `json:"folder"`
+	Ports   []int  `json:"ports"`
+	Orphan  bool   `json:"orphan"`
+	Program
+}
+
+type Worktree struct {
+	Repo   string `json:"repo"`
+	Path   string `json:"path"`
+	Branch string `json:"branch,omitempty"`
+	Gone   bool   `json:"gone"` // its folder no longer exists
+}
+
+type Queue struct {
+	Session string `json:"session"`
+	Count   int    `json:"count"`
+}
+
+// Hidden is work that no window shows.
+type Hidden struct {
+	Background []Background `json:"background"`
+	NoEnd      int          `json:"noEnd"` // commands whose end was never logged, and that are not running
+	Queued     []Queue      `json:"queued"`
+	Programs   []Leftover   `json:"programs"`
+	Worktrees  []Worktree   `json:"worktrees"`
+}
+
+// Match is a message that holds the searched words.
+type Match struct {
+	Session  string    `json:"session"`
+	Subagent string    `json:"subagent,omitempty"`
+	At       time.Time `json:"at"`
+	Kind     string    `json:"kind"`
+	Text     string    `json:"text"`
+	Offset   int64     `json:"offset"`
 }
 
 func (s *Session) Push(t time.Time, kind, label string) {
@@ -263,6 +366,7 @@ type Usage struct {
 	Cached  int64   `json:"cached"`
 	CostUSD float64 `json:"costUsd"`
 	Turns   int     `json:"turns"`
+	Weight  float64 `json:"-"`
 }
 
 // Add adds o to u, or subtracts it when sign is -1.
@@ -272,6 +376,7 @@ func (u *Usage) Add(o Usage, sign int64) {
 	u.Cached += sign * o.Cached
 	u.CostUSD += float64(sign) * o.CostUSD
 	u.Turns += int(sign) * o.Turns
+	u.Weight += float64(sign) * o.Weight
 }
 
 // HourUsage is what one session used in one local hour with one model.

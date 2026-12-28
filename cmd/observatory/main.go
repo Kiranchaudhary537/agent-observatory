@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Kiranchaudhary537/agent-observatory/internal/collect"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/reply"
 	"github.com/Kiranchaudhary537/agent-observatory/internal/server"
 	"github.com/Kiranchaudhary537/agent-observatory/internal/stop"
 )
@@ -34,7 +35,9 @@ func main() {
 	if *alert {
 		col.Notify = notify
 	}
-	srv, err := server.New(col, stop.New(home))
+	sender := reply.New(home)
+	defer sender.Close()
+	srv, err := server.New(col, stop.New(home), sender)
 	if err != nil {
 		fatal(err)
 	}

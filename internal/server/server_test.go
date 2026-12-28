@@ -8,11 +8,12 @@ import (
 	"testing"
 
 	"github.com/Kiranchaudhary537/agent-observatory/internal/collect"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/reply"
 	"github.com/Kiranchaudhary537/agent-observatory/internal/stop"
 )
 
 func TestLoopbackOnly(t *testing.T) {
-	srv, err := New(collect.New(t.TempDir(), "goat"), stop.New(t.TempDir()))
+	srv, err := New(collect.New(t.TempDir(), "goat"), stop.New(t.TempDir()), &reply.Sender{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +36,7 @@ func TestLoopbackOnly(t *testing.T) {
 }
 
 func TestEveryTabGetsASnapshot(t *testing.T) {
-	srv, err := New(collect.New(t.TempDir(), "goat"), stop.New(t.TempDir()))
+	srv, err := New(collect.New(t.TempDir(), "goat"), stop.New(t.TempDir()), &reply.Sender{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func TestEveryTabGetsASnapshot(t *testing.T) {
 }
 
 func TestOnlyTheDashboardCanStop(t *testing.T) {
-	srv, err := New(collect.New(t.TempDir(), "goat"), stop.New(t.TempDir()))
+	srv, err := New(collect.New(t.TempDir(), "goat"), stop.New(t.TempDir()), &reply.Sender{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,6 +78,25 @@ func TestOnlyTheDashboardCanStop(t *testing.T) {
 		srv.Handler().ServeHTTP(w, r)
 		if w.Code != c.want {
 			t.Errorf("%s from %q: got %d, want %d", c.method, c.origin, w.Code, c.want)
+		}
+	}
+}
+
+func TestOnlyTheDashboardCanReply(t *testing.T) {
+	srv, err := New(collect.New(t.TempDir(), "goat"), stop.New(t.TempDir()), &reply.Sender{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for origin, want := range map[string]int{"": 403, "http://evil.example": 403, "null": 403, "http://127.0.0.1:47831": 409} {
+		for _, path := range []string{"/api/reply", "/api/reply/stop?id=x"} {
+			r := httptest.NewRequest("POST", path, strings.NewReader(`{"harness":"claude-code","id":"x","text":"hi"}`))
+			r.Host = "127.0.0.1:47831"
+			r.Header.Set("Origin", origin)
+			w := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(w, r)
+			if w.Code != want {
+				t.Errorf("%s from %q: got %d, want %d", path, origin, w.Code, want)
+			}
 		}
 	}
 }

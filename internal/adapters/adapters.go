@@ -47,6 +47,9 @@ func replied(s *model.Session, t time.Time, text string) {
 }
 
 func deriveGoal(s *model.Session, text string) {
+	if isGoalText(text) {
+		s.Prompt = clampGoal(Hide(text))
+	}
 	if s.Title == "" && isGoalText(text) {
 		s.Title = clampGoal(text)
 		s.GoalDerived = true
@@ -223,6 +226,7 @@ func toolErrors(s *model.Session, t time.Time, errors []string) {
 }
 
 func useTool(s *model.Session, t time.Time, name string) {
+	s.Steps++
 	s.Push(t, "tool", "Tool: "+name)
 	if asksUser[name] {
 		s.Set(model.StateWaiting, model.BasisInferred, "Waiting for your answer")

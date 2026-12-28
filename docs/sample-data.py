@@ -3,8 +3,8 @@
     python3 docs/sample-data.py /tmp/sample-home
     HOME=/tmp/sample-home ./observatory --addr 127.0.0.1:47834 --notify=false
 
-Take the pictures within 15 minutes at 1440x900: Overview, then Connections and
-Timeline. Three small programs stand in for open sessions and stop by themselves.
+Take the pictures within a minute or two at 1440x900: Overview, Connections,
+Timeline, Messages, a conversation and Risky actions. Three small programs stand in for open sessions and stop by themselves.
 """
 import json,os,random,sys,time,datetime,uuid,subprocess
 if len(sys.argv)!=2 or os.path.exists(sys.argv[1]): sys.exit("usage: sample-data.py NEW_FOLDER")
@@ -17,20 +17,26 @@ def wr(p,rows):
     with open(p,'w') as f:
         for r in rows:f.write(json.dumps(r)+'\n')
 code='/Users/sam/code/'
-def claude(title,project,start,mins,out,model='claude-opus-5-6',subs=(),end='done',cost=None,peer=None,fork=None,err=False,ask=False,branch='main',prs=(),tool='Bash',cmd='npm test',what='Run the tests'):
+def claude(title,project,start,mins,out,model='claude-opus-5-6',subs=(),end='done',cost=None,peer=None,fork=None,err=False,ask=False,branch='main',prs=(),tool='Bash',cmd='npm test',what='Run the tests',talk=(),steps=(),queued=0):
     id=uid();rows=[{'type':'ai-title','aiTitle':title}];cwd=code+project
     def U_(t,c,**k): rows.append({'type':'user','timestamp':iso(t),'cwd':cwd,'gitBranch':branch,'entrypoint':'cli','message':{'role':'user','content':c},**k})
     n=max(3,int(mins/2.5));m=[0]
     def A(t,c,stop,o): m[0]+=1;rows.append({'type':'assistant','timestamp':iso(t),'message':{'role':'assistant','id':f'm{m[0]}','model':model,'stop_reason':stop,'content':c,'usage':{'input_tokens':900,'output_tokens':int(o),'cache_read_input_tokens':int(o*22),'cache_creation_input_tokens':int(o*2)}}})
-    U_(start,title)
+    U_(start,talk[0] if talk else title)
     if peer: U_(start+30,'Update from the other session',isMeta=True,origin={'kind':'peer','from':'x','name':peer})
     for i in range(n):
         t=start+20+i*mins*60/n;last=i==n-1
-        c=cmd
+        c=cmd;w=what;out_='ok'
+        if steps and not last: w,c,out_=steps[i%len(steps)]
+        if i and i%4==0 and i//4<len(talk):
+            kind,text=talk[i//4]
+            if kind=='you': U_(t-8,text)
+            else: A(t-8,[{'type':'text','text':text}],'tool_use',60)
         if last and end=='running': A(now-14,[{'type':'tool_use','id':f't{i}','name':tool,'input':{'command':cmd,'description':what}}],'tool_use',out/n);break
         if i<len(prs): c='gh pr create --fill'
-        A(t,[{'type':'tool_use','id':f't{i}','name':tool,'input':{'command':c}}],'tool_use',out/n*R.uniform(.5,1.5))
-        U_(t+mins*60/n*.6,[{'type':'tool_result','tool_use_id':f't{i}','content':prs[i] if i<len(prs) else 'ok'}])
+        A(t,[{'type':'tool_use','id':f't{i}','name':tool,'input':{'command':c,'description':w}}],'tool_use',out/n*R.uniform(.5,1.5))
+        U_(t+mins*60/n*.6,[{'type':'tool_result','tool_use_id':f't{i}','content':prs[i] if i<len(prs) else out_}])
+    rows+=[{'type':'queue-operation','operation':'enqueue','timestamp':iso(now-60)}]*queued
     if cost is None: cost=out*0.000085
     rows.append({'type':'cost-state','totalCostUSD':round(cost,2)})
     e=start+mins*60
@@ -86,8 +92,10 @@ for back in range(13,-1,-1):
         else: codex(t,p,s,m,o,None)
 # today: one team of connected agents, and others at work
 A=claude('Plan the checkout redesign','storefront',now-150*60,55,96000,prs=['https://github.com/example/storefront/pull/214','https://github.com/example/storefront/pull/215'],subs=[('Map the current checkout steps','Explore',4,14,21000,True),('Compare three payment forms','general-purpose',6,22,34000,True),('Review the accessibility of each step','general-purpose',20,18,26000,True),('Check how taxes are rounded','Explore',30,12,11000,True)])
-B=claude('Build the new payment form','storefront',now-62*60,61.6,142000,end='running',peer='Plan the checkout redesign',branch='feat/payment-form',cmd='npm test -- payment-form',what='Run the payment form tests',subs=[('Write tests for card errors','general-purpose',12,20,31000,True),('Check the form on small screens','general-purpose',48,13,18000,False)])
-C=claude('Move the billing API to the new tax rules','billing-api',now-48*60,47.6,88000,end='running',peer='Plan the checkout redesign',branch='feat/tax-rules',cmd='go test ./...',what='Test every tax rule',subs=[('Find every place that rounds money','Explore',6,11,12000,True)])
+B=claude('Build the new payment form','storefront',now-62*60,61.6,142000,end='running',peer='Plan the checkout redesign',branch='feat/payment-form',cmd='npm test -- payment-form',what='Run the payment form tests',queued=1,
+    talk=['Build the new payment form from the plan. Keep the old one until the tests pass.',('agent','The plan is clear. I will start with the card fields, then errors, then small screens.'),('you','Show the error next to the field, not at the top.'),('agent','Agreed. Each error now sits under its own field and is read out by screen readers.'),('you','Good. Check it on a small phone too.'),('agent','I gave the small screen check to a subagent and will keep going with the tests.')],
+    steps=[('Read the plan','cat docs/checkout-plan.md','1. Card fields\n2. Errors\n3. Small screens'),('Find the old form','rg -l OldPaymentForm src','src/checkout/Payment.tsx\nsrc/checkout/index.ts'),('Check the types','npx tsc --noEmit','No errors'),('Run the payment form tests','npm test -- payment-form','18 passed, 0 failed')],subs=[('Write tests for card errors','general-purpose',12,20,31000,True),('Check the form on small screens','general-purpose',48,13,18000,False)])
+C=claude('Move the billing API to the new tax rules','billing-api',now-48*60,47.6,88000,end='running',peer='Plan the checkout redesign',branch='feat/tax-rules',cmd='go test ./...',what='Test every tax rule',steps=[('Test the tax rules','go test ./tax','ok'),('Start over from main','git reset --hard origin/main','HEAD is now at 4be1d2c'),('Remove the old rules','rm -rf internal/oldtax',''),('Update the branch','git push --force-with-lease origin feat/tax-rules','done')],subs=[('Find every place that rounds money','Explore',6,11,12000,True)])
 D=claude('Choose a chart library for reports','mobile-app',now-26*60,18,24000,model='claude-sonnet-5-6',ask=True)
 E=claude('Try the redesign with one page instead','storefront',now-80*60,24,38000,fork=A)
 claude('Send receipts from the queue','billing-api',now-130*60,16,21000,err=True)

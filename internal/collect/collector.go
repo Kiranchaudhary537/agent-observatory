@@ -46,6 +46,7 @@ type fileState struct {
 	hours   map[hourKey]model.Usage
 	spans   []model.Span
 	task    agentTask // what a Claude subagent was asked to do
+	prompts []model.Prompt
 }
 
 // Collector is filled by the single Run goroutine. mu guards everything below
@@ -69,6 +70,8 @@ type Collector struct {
 	version     uint64
 	loaded      bool
 	needing     map[string]string // sessions already alerted, by state
+	risky       map[string]int    // severe actions already alerted, by log
+	hidden      hiddenCache
 }
 
 func New(home, plan string) *Collector {
@@ -179,7 +182,7 @@ func (c *Collector) poll() {
 
 func (fs *fileState) reset() {
 	fs.size, fs.offset = 0, 0
-	fs.hours, fs.spans = map[hourKey]model.Usage{}, nil
+	fs.hours, fs.spans, fs.prompts = map[hourKey]model.Usage{}, nil, nil
 	fs.session = model.Session{
 		// Codex replaces this with the ID in its header line.
 		ID:      strings.TrimSuffix(filepath.Base(fs.path), ".jsonl"),
@@ -206,12 +209,14 @@ func (fs *fileState) read(info os.FileInfo) {
 		if err != nil {
 			break
 		}
+		start := fs.offset
 		fs.offset += int64(len(line))
-		before := usageOf(&fs.session)
+		before, midTurn, steps := usageOf(&fs.session), fs.session.MidTurn, fs.session.Steps
 		state, since := fs.session.State, fs.session.LastEvent
 		fs.adapter.Parse(&fs.session, line)
-		fs.addSpan(state, since, fs.session.Turns > before.Turns)
+		fs.addSpan(state, since, fs.session.Turns > before.Turns && fs.session.MidTurn == midTurn)
 		fs.addUsage(before)
+		fs.addPrompt(before, steps, start)
 	}
 	if cc, ok := fs.adapter.(adapters.CommandCode); ok && (fs.session.Title == "" || fs.session.GoalDerived) {
 		if title := cc.ReadTitle(fs.path); title != "" {

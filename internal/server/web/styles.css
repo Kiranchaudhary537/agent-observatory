@@ -229,6 +229,44 @@ h4 { margin-top: 16px; font-size: 14px; font-weight: 600; }
 #insp-result summary { cursor: pointer; overflow-wrap: anywhere; }
 #insp-result .file { margin: 4px 0 0 16px; font-size: 13px; }
 
+/* Messages, hidden work, risky actions */
+.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px; padding-bottom: 40px; }
+.risks { margin-bottom: 40px; }
+.list { margin-top: 8px; }
+.list code { font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.list .goal { min-width: 0; }
+.list .row .goal { grid-column: 1; }
+.list .file .dim { display: block; }
+.list summary { cursor: pointer; }
+.list + .btn { margin-top: 12px; }
+.severe, .failed { color: var(--bad); }
+#find { display: flex; gap: 8px; margin: 12px 0 8px; }
+#find input { max-width: none; }
+
+/* Conversation */
+.talk { width: min(860px, 100%); }
+.talk h2 { font-size: 18px; line-height: 1.3; overflow-wrap: anywhere; min-width: 0; }
+.talk .drawer-head { position: sticky; top: -16px; z-index: 1; gap: 16px; align-items: start; margin-top: -16px; padding-block: 16px 8px; background: var(--bg); }
+.talk-tools { flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 8px; }
+.talk-tools label { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; }
+.talk input[type="checkbox"] { accent-color: var(--accent); }
+#talk-list { display: grid; gap: 12px; margin-block: 16px; }
+.msg { min-width: 0; }
+.msg header { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.msg header time { min-width: 0; }
+.msg[data-kind="prompt"] { padding: 12px 16px; background: var(--raise); border-radius: 4px; }
+.msg[data-kind="note"] { color: var(--dim); }
+.prose { white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: 13px; }
+.msg summary b { color: var(--text); font-weight: 600; }
+.msg[open] summary { white-space: normal; overflow-wrap: anywhere; }
+.msg pre { margin: 8px 0 0; padding: 12px; max-height: 420px; overflow: auto; background: var(--cell); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg pre + .dim { margin-top: 12px; }
+#talk-earlier { margin-top: 12px; }
+.no-tool [data-kind="tool"], .no-auto [data-kind="auto"] { display: none; }
+#reply { display: grid; justify-items: start; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+textarea { width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--text); font: inherit; resize: vertical; }
+
 /* Timeline */
 .timeline { margin-bottom: 40px; }
 .chip { width: 16px; height: 8px; border-radius: 2px; background: var(--k); }
@@ -378,6 +416,7 @@ time { display: inline-block; min-width: 124px; color: var(--dim); font-size: 13
 @media (max-width: 1100px) {
   .overview { display: flex; flex-direction: column; }
   .side { display: contents; }
+  .split { grid-template-columns: minmax(0, 1fr); }
   .now { order: -1; }
   .limits { flex: none; }
   .readouts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -405,7 +444,7 @@ time { display: inline-block; min-width: 124px; color: var(--dim); font-size: 13
   .ticks button:nth-child(even) { color: transparent; }
 }
 @media (pointer: coarse) {
-  .btn, .seg button, input[type="search"] { min-height: 44px; }
+  .btn, .seg button, input[type="search"], .talk-tools label { min-height: 44px; }
   .icon { width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {

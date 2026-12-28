@@ -1,5 +1,6 @@
 import { createTerrain } from "./terrain.js";
 import { groups, draw } from "./network.js";
+import { createTalk } from "./talk.js";
 import { rows as timeRows, crowd, bar, area } from "./timeline.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -166,8 +167,8 @@ function render() {
   if (document.activeElement !== $("#search")) $("#search").value = state.q;
   $("#clear").hidden = cleared;
 
-  for (const v of ["overview", "board", "timeline", "connections", "table"]) $("#view-" + v).hidden = state.view !== v;
-  const none = state.view !== "overview" && !sel.sessions.length;
+  for (const v of ["overview", "board", "timeline", "connections", "table", "messages", "hidden", "risks"]) $("#view-" + v).hidden = state.view !== v;
+  const none = !["overview", "hidden"].includes(state.view) && !sel.sessions.length;
   $("#none").hidden = !none;
   $("#none").textContent = snap.loading ? "Reading session logs…" : filtered
     ? "No session matches these filters in this period. Try a longer period, clear the filters, or show hidden projects."
@@ -177,6 +178,9 @@ function render() {
   if (state.view === "timeline") renderTimeline(sel);
   if (state.view === "connections") renderConnections(sel);
   if (state.view === "table") renderTable(sel);
+  if (state.view === "messages") renderMessages(sel);
+  if (state.view === "hidden") renderHidden();
+  if (state.view === "risks") renderRisks(sel);
   follow();
   arrive();
   if (open) refreshInspector();
@@ -707,6 +711,130 @@ $("#sort").addEventListener("click", (e) => {
   $(`[data-sort=${id}]`).focus();
 });
 
+// Messages, hidden work and risky actions are only loaded while their screen is open.
+const extra = {}; // what the server last said, by screen
+const loadedAt = {};
+const PATH = { messages: "prompts", hidden: "hidden", risks: "risks" };
+async function loadExtra(view) {
+  if (Date.now() - (loadedAt[view] || 0) < 10e3) return;
+  loadedAt[view] = Date.now();
+  try {
+    extra[view] = await (await fetch("/api/" + PATH[view])).json();
+    if (state.view === view) render();
+  } catch { loadedAt[view] = 0; }
+}
+const talk = createTalk({ esc, when, find, toolName: (t) => toolName(t), plural });
+const inPeriod = (sel) => {
+  const by = new Map(sel.sessions.map((s) => [key(s), s]));
+  return (x) => by.has(x.session) && new Date(x.at) >= sel.from;
+};
+const more = { messages: 40, risks: 60 };
+const where = (s) => `<span class="meta">${tool(s)}<span>${esc(projectOf(s))}</span></span>`;
+const loadingText = `<p class="empty">Reading…</p>`;
+
+let promptSort = "cost";
+function renderMessages(sel) {
+  loadExtra("messages");
+  if (!extra.messages) return put("#prompts", loadingText);
+  const list = extra.messages.filter(inPeriod(sel));
+  const total = sum(list, "costUsd");
+  if (promptSort === "cost") list.sort((a, b) => b.costUsd - a.costUsd || b.output - a.output);
+  put("#prompts-note", list.length ? `${plural(list.length, "message")} from you, ${money(total)} estimated. Each one includes everything done until your next message, subagents too.` : "");
+  put("#prompts", list.slice(0, more.messages).map((p) => {
+    const s = find(p.session);
+    const why = [plural(p.steps, "step"), p.agents && plural(p.agents, "subagent"), `${num(p.input)} tokens read`, `${num(p.output)} written`].filter(Boolean).join(", ");
+    return `<button class="row" data-talk="${esc(p.session)}" data-from="${p.offset}">
+      <span class="goal">${esc(p.text || "Message without text")}</span>
+      <span class="value">${costMissing(s) ? "Not logged" : money(p.costUsd)}</span>
+      <span class="doing">${why}</span><span class="doing dim">${esc(s.title)}</span>
+      <span class="meta">${tool(s)}<span>${esc(projectOf(s))}</span><span>${esc(when(p.at))}</span></span></button>`;
+  }).join("") || `<p class="empty">No messages in this period.</p>`);
+  $("#prompts-more").hidden = list.length <= more.messages;
+}
+let searching = null;
+$("#find").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("#find-text").value.trim();
+  if (q.length < 2) return void ($("#find-note").textContent = "Type at least two letters.");
+  searching?.abort();
+  const mine = (searching = new AbortController());
+  $("#find-note").textContent = "Searching…";
+  try {
+    const all = await (await fetch("/api/search?" + new URLSearchParams({ q }), { signal: mine.signal })).json();
+    const found = all.filter((m) => { const s = find(m.session); return s && ofTool(s.harness) && !hidden.has(projectOf(s)); });
+    $("#find-note").textContent = !found.length ? "No message holds all these words."
+      : all.length === 100 ? "The latest 100 matches. Add a word to narrow them." : `${plural(found.length, "match", "matches")}, latest first.`;
+    const WHO = { prompt: "You", reply: "Agent", tool: "Command", result: "Result", thinking: "Thinking", auto: "Automatic", note: "Note" };
+    put("#found", found.map((m) => {
+      const s = find(m.session);
+      return `<button class="row" data-talk="${esc(m.subagent ? s.harness + ":" + m.subagent : m.session)}" data-from="${m.offset}">
+        <span class="goal">${esc(s.title)}</span><span class="when">${esc(when(m.at))}</span>
+        <span class="doing"><b>${WHO[m.kind]}</b> ${esc(m.text)}</span>${where(s)}</button>`;
+    }).join(""));
+  } catch (err) {
+    if (err.name !== "AbortError") $("#find-note").textContent = "The search did not finish. Try again.";
+  }
+});
+
+function renderHidden() {
+  loadExtra("hidden");
+  const h = extra.hidden;
+  if (!h) return ["#bg", "#progs", "#queue", "#trees"].forEach((id) => put(id, loadingText));
+  const shown = (k) => { const s = find(k); return s && ofTool(s.harness) && !hidden.has(projectOf(s)) ? s : null; };
+  put("#bg-note", "Started by an agent that then went on with other work." + (h.noEnd ? ` ${plural(h.noEnd, "other")} never logged an end and ${h.noEnd === 1 ? "is" : "are"} not running now.` : ""));
+  put("#bg", h.background.filter((b) => shown(b.session)).map((b) => {
+    const s = shown(b.session);
+    return `<button class="row" data-key="${esc(b.session)}"><span class="goal">${esc(b.what || b.command)}</span><span class="when">for ${span(age(b.at))}</span>
+      ${b.what ? `<code class="doing">${esc(b.command)}</code>` : ""}<span class="doing dim">${esc(s.title)}</span>${where(s)}</button>`;
+  }).join("") || `<p class="empty">No agent has a command running in the background.</p>`);
+  put("#queue", h.queued.filter((q) => shown(q.session)).map((q) => {
+    const s = shown(q.session);
+    return `<button class="row" data-key="${esc(q.session)}"><span class="goal">${esc(s.title)}</span><span class="when">${plural(q.count, "message")}</span>${where(s)}</button>`;
+  }).join("") || `<p class="empty">Nothing is waiting.</p>`);
+  put("#progs", h.programs.map((p) => `<div class="row"><code class="goal">${esc(p.command)}</code><span class="when">for ${esc(runFor(p.for))}</span>
+      <span class="doing">${p.orphan ? "No app or terminal owns it" : "Started by an app or terminal that is open"}${p.ports.length ? `, listening on port ${p.ports.join(", ")}` : ""}</span>
+      <span class="meta"><span>${esc(p.folder)}</span><span>${load(p)}</span><span>Process ${p.pid}</span></span></div>`).join("") || `<p class="empty">None found.</p>`);
+  const repos = Map.groupBy ? Map.groupBy(h.worktrees, (w) => w.repo) : h.worktrees.reduce((m, w) => m.set(w.repo, [...(m.get(w.repo) || []), w]), new Map());
+  put("#trees", [...repos].filter(([r]) => !hidden.has(r)).map(([repo, list]) => {
+    const gone = list.filter((w) => w.gone).length;
+    return `<details class="commit"><summary><b>${esc(repo)}</b><span class="dim">${plural(list.length, "folder")}${gone ? `, ${gone} already deleted but still listed by Git` : ""}</span></summary>
+      ${list.map((w) => `<p class="file">${esc(w.path)}<span class="dim">${esc(w.branch || "no branch")}${w.gone ? ", folder deleted" : ""}</span></p>`).join("")}</details>`;
+  }).join("") || `<p class="empty">None found.</p>`);
+}
+// ps writes [[days-]hours:]minutes:seconds
+function runFor(text) {
+  const [days, rest] = text.includes("-") ? text.split("-") : [0, text];
+  return span((+days * 86400 + rest.split(":").reduce((n, x) => n * 60 + +x, 0)) * 1e3);
+}
+
+let riskLevel = "all";
+function renderRisks(sel) {
+  loadExtra("risks");
+  if (!extra.risks) return put("#risks", loadingText);
+  const all = extra.risks.filter(inPeriod(sel));
+  const list = riskLevel === "severe" ? all.filter((r) => r.severe) : all;
+  const kinds = new Map();
+  for (const r of list) kinds.set(r.kind, (kinds.get(r.kind) || 0) + 1);
+  put("#risk-kinds", [...kinds].sort((a, b) => b[1] - a[1]).map(([k, n]) => `<span><b>${n}</b> ${esc(k.toLowerCase())}</span>`).join(""));
+  put("#risks", list.slice(0, more.risks).map((r) => {
+    const s = find(r.session);
+    return `<button class="row" data-key="${esc(r.subagent ? s.harness + ":" + r.subagent : r.session)}"><span class="goal${r.severe ? " severe" : ""}">${esc(r.kind)}${r.severe ? ", hard to undo" : ""}</span><span class="when">${esc(when(r.at))}</span>
+      <code class="doing">${esc(r.command)}</code>
+      <span class="doing dim">${r.result === "failed" ? "It failed or was refused. " : r.result ? "" : "No result seen. "}${r.subagent ? "By a subagent of " : ""}${esc(s.title)}</span>${where(s)}</button>`;
+  }).join("") || `<p class="empty">None in this period.</p>`);
+  $("#risks-more").hidden = list.length <= more.risks;
+}
+for (const [id, view, pick] of [["#prompt-sort", "messages", (v) => { promptSort = v; }], ["#risk-level", "risks", (v) => { riskLevel = v; }]]) {
+  $(id).addEventListener("click", (e) => {
+    const value = e.target.closest("button")?.dataset.value;
+    if (!value) return;
+    pick(value);
+    for (const b of $(id).children) b.setAttribute("aria-pressed", b.dataset.value === value);
+    render();
+  });
+}
+for (const [id, view] of [["#prompts-more", "messages"], ["#risks-more", "risks"]]) $(id).addEventListener("click", () => { more[view] += 100; render(); });
+
 // Inspector. The URL is the source of truth, so Back closes it.
 const urlSession = () => new URL(location.href).searchParams.get("session");
 function setURL(k, method) {
@@ -803,6 +931,7 @@ $("#stop-yes").addEventListener("click", async () => {
   refreshInspector();
 });
 
+$("#talk-btn").addEventListener("click", () => talk.show(open));
 $("#copy-cmd").addEventListener("click", async () => {
   const command = detail?.open?.command;
   if (!command) return;
@@ -1006,6 +1135,8 @@ document.addEventListener("click", (e) => {
     set({ q: name });
     return;
   }
+  const said = e.target.closest("[data-talk]");
+  if (said) return void talk.show(said.dataset.talk, said.dataset.from);
   const day = e.target.closest("[data-day]")?.dataset.day;
   if (day) return showDay(Number(day));
   const k = e.target.closest("[data-key]")?.dataset.key;
@@ -1015,7 +1146,7 @@ document.addEventListener("click", (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "/" && !document.querySelector("dialog[open]") && !e.target.matches("input")) {
+  if (e.key === "/" && !document.querySelector("dialog[open]") && !e.target.matches("input, textarea")) {
     e.preventDefault();
     $("#search").focus();
   }
@@ -1098,6 +1229,7 @@ live.addEventListener("snapshot", (e) => {
   fresh(snap.loading ? "Reading logs…" : "Live", false);
   render();
   if (!snap.loading) loadUsage();
+  talk.refresh();
   if (first) { followURL(); loadLive(); }
 });
 live.onerror = () => fresh("Disconnected, retrying", true);

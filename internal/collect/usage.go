@@ -12,7 +12,7 @@ const hourFormat = "2006-01-02T15"
 type hourKey struct{ hour, model string }
 
 func usageOf(s *model.Session) model.Usage {
-	return model.Usage{Input: s.InputTokens, Output: s.OutputTokens, Cached: s.CacheTokens, CostUSD: s.CostUSD, Turns: s.Turns}
+	return model.Usage{Input: s.InputTokens, Output: s.OutputTokens, Cached: s.CacheTokens, CostUSD: s.CostUSD, Turns: s.Turns, Weight: s.Weight}
 }
 
 // addUsage credits what one log line added to the session to that line's hour and model.
@@ -68,9 +68,9 @@ func (c *Collector) Usage() []model.HourUsage {
 				continue
 			}
 			// Claude logs a session's running cost late, often on another day, so
-			// spread it over the hours by how much it and its subagents wrote in each.
-			if all := claude[id]; s.Harness == "claude-code" && all.Output > 0 {
-				u.CostUSD = all.CostUSD * float64(u.Output) / float64(all.Output)
+			// spread it over the hours by what it and its subagents used in each.
+			if all := claude[id]; s.Harness == "claude-code" && all.Weight > 0 {
+				u.CostUSD = all.CostUSD * u.Weight / all.Weight
 			}
 			if child {
 				u.Turns = 0 // the listed session already counts your message

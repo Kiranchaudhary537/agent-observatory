@@ -8,9 +8,11 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/Kiranchaudhary537/agent-observatory/internal/collect"
+	"github.com/Kiranchaudhary537/agent-observatory/internal/reply"
 	"github.com/Kiranchaudhary537/agent-observatory/internal/stop"
 )
 
@@ -20,15 +22,16 @@ var webFS embed.FS
 type Server struct {
 	col     *collect.Collector
 	stopper *stop.Stopper
+	sender  *reply.Sender
 	mux     *http.ServeMux
 }
 
-func New(col *collect.Collector, stopper *stop.Stopper) (*Server, error) {
+func New(col *collect.Collector, stopper *stop.Stopper, sender *reply.Sender) (*Server, error) {
 	assets, err := fs.Sub(webFS, "web")
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{col: col, stopper: stopper, mux: http.NewServeMux()}
+	s := &Server{col: col, stopper: stopper, sender: sender, mux: http.NewServeMux()}
 	s.mux.Handle("/", http.FileServer(http.FS(assets)))
 	s.mux.HandleFunc("/api/snapshot", s.snapshot)
 	s.mux.HandleFunc("/api/session", s.session)
@@ -39,6 +42,14 @@ func New(col *collect.Collector, stopper *stop.Stopper) (*Server, error) {
 	s.mux.HandleFunc("GET /api/timeline", s.timeline)
 	s.mux.HandleFunc("GET /api/results", s.results)
 	s.mux.HandleFunc("GET /api/live", s.live)
+	s.mux.HandleFunc("GET /api/conversation", s.conversation)
+	s.mux.HandleFunc("GET /api/search", s.search)
+	s.mux.HandleFunc("GET /api/prompts", func(w http.ResponseWriter, r *http.Request) { send(w, s.col.Prompts()) })
+	s.mux.HandleFunc("GET /api/risks", func(w http.ResponseWriter, r *http.Request) { send(w, s.col.Risks()) })
+	s.mux.HandleFunc("GET /api/hidden", func(w http.ResponseWriter, r *http.Request) { send(w, s.col.Hidden()) })
+	s.mux.HandleFunc("GET /api/reply", s.replyState)
+	s.mux.HandleFunc("POST /api/reply", s.reply)
+	s.mux.HandleFunc("POST /api/reply/stop", s.replyStop)
 	s.mux.HandleFunc("POST /api/test-alert", s.testAlert)
 	s.mux.HandleFunc("/api/models", s.models)
 	s.mux.HandleFunc("/api/events", s.events)
@@ -225,4 +236,99 @@ func Listen(addr string) (net.Listener, error) {
 		return nil, fmt.Errorf("%s is not available: %w", addr, err)
 	}
 	return ln, nil
+}
+
+func send(w http.ResponseWriter, v any) {
+	noStore(w)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) conversation(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	before := int64(-1)
+	from, err := strconv.ParseInt(q.Get("from"), 10, 64)
+	if q.Get("from") == "" { // the latest messages, or those before a place
+		before, err = strconv.ParseInt(q.Get("before"), 10, 64)
+		if q.Get("before") == "" {
+			before, err = 1<<62, nil
+		}
+	}
+	if err != nil || from < 0 {
+		http.Error(w, "invalid place", http.StatusBadRequest)
+		return
+	}
+	page, err := s.col.Conversation(q.Get("harness"), q.Get("id"), from, before)
+	if errors.Is(err, collect.ErrNoLog) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "the log could not be read", http.StatusInternalServerError)
+		return
+	}
+	send(w, page)
+}
+
+func (s *Server) search(w http.ResponseWriter, r *http.Request) {
+	send(w, s.col.Search(r.URL.Query().Get("q"), r.Context().Done()))
+}
+
+func (s *Server) replyState(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	_, err := s.col.Resumable(r.URL.Query().Get("harness"), id)
+	out := struct {
+		Can   bool         `json:"can"`
+		Why   string       `json:"why,omitempty"`
+		Reply *reply.State `json:"reply,omitempty"`
+	}{Can: err == nil && s.sender.Program != ""}
+	if err != nil {
+		out.Why = err.Error()
+	} else if !out.Can {
+		out.Why = reply.ErrNoTool.Error()
+	}
+	if st, ok := s.sender.State(id); ok {
+		out.Reply = &st
+	}
+	send(w, out)
+}
+
+// fromPage refuses what another website or page sent.
+func fromPage(w http.ResponseWriter, r *http.Request) bool {
+	if r.Header.Get("Origin") == "http://"+r.Host {
+		return true
+	}
+	http.Error(w, "only the dashboard can do this", http.StatusForbidden)
+	return false
+}
+
+func (s *Server) reply(w http.ResponseWriter, r *http.Request) {
+	if !fromPage(w, r) {
+		return
+	}
+	var m struct{ Harness, ID, Text string }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&m); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	dir, err := s.col.Resumable(m.Harness, m.ID)
+	if err == nil {
+		err = s.sender.Send(m.ID, dir, m.Text)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *Server) replyStop(w http.ResponseWriter, r *http.Request) {
+	if !fromPage(w, r) {
+		return
+	}
+	if !s.sender.Stop(r.URL.Query().Get("id")) {
+		http.Error(w, "no reply is running", http.StatusConflict)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

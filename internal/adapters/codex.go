@@ -37,6 +37,7 @@ func (c Codex) Parse(s *model.Session, line []byte) {
 		switch p.str("type") {
 		case "task_started":
 			s.Turns++
+			s.Prompt = "" // its message comes on a later line
 			s.Push(t, "user", "Task started")
 			s.Set(model.StateWorking, model.BasisInferred, "Task started")
 		case "task_complete":
@@ -73,6 +74,9 @@ func (c Codex) Parse(s *model.Session, line []byte) {
 			name := p.str("name")
 			if name == "" {
 				name = kind
+			}
+			for _, command := range codexCommands(p) {
+				noteRisks(s, t, model.Call{ID: p.str("call_id"), Command: command})
 			}
 			useTool(s, t, name)
 		case "function_call_output", "custom_tool_call_output":

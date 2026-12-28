@@ -59,6 +59,7 @@ func (c *Collector) alerts(now time.Time) []Alert {
 		out = append(out, Alert{harnessNames[s.Harness] + title, body})
 	}
 	out = append(out, c.limitAlerts(sessions, now)...)
+	out = append(out, c.riskAlerts(now)...)
 	c.needing = needing
 	return out
 }
@@ -92,5 +93,25 @@ func (c *Collector) limitAlerts(sessions []model.Session, now time.Time) []Alert
 		limited[key] = true
 	}
 	c.limited = limited
+	return out
+}
+
+// riskAlerts warns about each new action that is hard to undo. Callers hold mu.
+func (c *Collector) riskAlerts(now time.Time) []Alert {
+	seen := map[string]int{}
+	var out []Alert
+	for path, fs := range c.files {
+		risks := fs.session.Risks
+		seen[path] = len(risks)
+		if c.risky == nil {
+			continue
+		}
+		for _, r := range risks[min(c.risky[path], len(risks)):] {
+			if r.Severe && now.Sub(r.At) < alertWithin {
+				out = append(out, Alert{r.Kind + " by " + harnessNames[fs.session.Harness], r.Command + " (" + fs.session.Project + ")"})
+			}
+		}
+	}
+	c.risky = seen
 	return out
 }
