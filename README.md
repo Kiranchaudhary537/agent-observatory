@@ -150,7 +150,8 @@ The Command Code app cannot open a chat by link, so those sessions have only the
 
 Open a session or subagent and choose **Read conversation**. It shows your messages, also those sent while it was
 working, the replies, every command with its result, the system prompt, and what was sent automatically. It
-follows a running session. Most of Claude's thinking is logged empty, so little of it can be shown.
+follows a running session. Markdown is shown formatted, and steps in a row fold into one line. Pictures in a message
+are shown as links, so opening a chat loads nothing from the internet. Most of Claude's thinking is logged empty, so little of it can be shown.
 
 A Claude Code session that is not open anywhere can be answered there. The dashboard runs `claude --print --resume` in
 the session's folder, with your message as input.
@@ -208,7 +209,7 @@ the dashboard.
 
 ## Tests
 
-`go test -race ./...`
+`go test -race ./...` and `node internal/server/markdown_test.mjs`
 
 ## Start at login
 

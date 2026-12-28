@@ -1,4 +1,6 @@
 // The conversation of one session or subagent, read from its log on demand.
+import { markdown } from "./markdown.js";
+
 const $ = (sel) => document.querySelector(sel);
 const FROM = { prompt: "You", reply: "Agent", thinking: "Thinking", note: "" };
 
@@ -9,30 +11,56 @@ export function createTalk({ esc, when, find, toolName, plural }) {
   const query = (s, more) => "/api/conversation?" + new URLSearchParams({ harness: s.harness, id: s.id, ...more });
   const cut = (m) => (m.cut ? `<p class="dim">${m.cut.toLocaleString("en")} more characters are not shown.</p>` : "");
 
+  const made = new WeakMap(); // Markdown by message, because a live chat is drawn again and again
+  const prose = (m) => {
+    if (!made.has(m)) made.set(m, markdown(m.text));
+    return `<div class="md">${made.get(m)}</div>`;
+  };
+  const brief = (text) => esc(text.split("\n").find((l) => l.trim())?.slice(0, 140) || "");
+  const fold = (id, kind, summary, body, bad) => `<details class="msg" data-id="${esc(id)}" data-kind="${kind}"${bad ? " data-bad" : ""}><summary>${summary}${bad ? ` <span class="failed">failed</span>` : ""}</summary>${body}</details>`;
+
   function html(messages, subagent) {
     const results = new Map(messages.filter((m) => m.kind === "result").map((m) => [m.call, m]));
     const tools = new Set(messages.filter((m) => m.kind === "tool").map((m) => m.call));
-    return messages.map((m) => {
+    const out = [];
+    let run = []; // tools used one after another fold into one line
+    const flush = () => {
+      if (run.length > 1) {
+        const names = new Map();
+        for (const t of run) names.set(t.name, (names.get(t.name) || 0) + 1);
+        const failed = run.filter((t) => t.bad).length;
+        out.push(fold("run " + run[0].id, "tool", `<b>${plural(run.length, "step")}</b> ${esc([...names].map(([n, c]) => (c > 1 ? `${n} ${c} times` : n)).join(", "))}${failed ? ` <span class="failed">${failed} failed</span>` : ""}`,
+          `<div class="run">${run.map((t) => t.html).join("")}</div>`));
+      } else if (run.length) out.push(run[0].html);
+      run = [];
+    };
+    messages.forEach((m) => {
+      if (m.kind === "result" && tools.has(m.call)) return; // shown with its tool
       const time = m.at.startsWith("0001") ? "" : `<time>${esc(when(m.at))}</time>`;
-      if (m.kind === "tool") {
-        const r = results.get(m.call);
-        return `<details class="msg" data-kind="tool"${r?.bad ? " data-bad" : ""}><summary><b>${esc(toolName(m.from || "tool"))}</b> ${esc(m.what || m.text.split("\n")[0].slice(0, 140))}${r?.bad ? ` <span class="failed">failed</span>` : ""}</summary>
-          ${time}<pre>${esc(m.text)}</pre>${cut(m)}${r ? `<p class="dim">Result</p><pre>${esc(r.text || "(empty)")}</pre>${cut(r)}` : ""}</details>`;
+      const id = m.call || m.kind + m.at + m.text.slice(0, 20);
+      if (m.kind === "tool" || m.kind === "result") {
+        const r = m.kind === "tool" ? results.get(m.call) : null, bad = m.bad || r?.bad;
+        const name = m.kind === "tool" ? toolName(m.from || "tool") : "Result";
+        run.push({ id, name, bad, html: fold(id, "tool", `<b>${esc(name)}</b> ${m.what ? esc(m.what) : brief(m.text)}`,
+          `${time}<pre>${esc(m.text)}</pre>${cut(m)}${r ? `<p class="dim">Result</p><pre>${esc(r.text || "(empty)")}</pre>${cut(r)}` : ""}`, bad) });
+        return;
       }
-      if (m.kind === "result") {
-        if (tools.has(m.call)) return "";
-        return `<details class="msg" data-kind="tool"${m.bad ? " data-bad" : ""}><summary><b>Result</b> ${esc(m.text.split("\n")[0].slice(0, 140))}</summary>${time}<pre>${esc(m.text)}</pre>${cut(m)}</details>`;
-      }
+      flush();
       if (m.kind === "auto" || m.kind === "system" || m.kind === "thinking") {
-        return `<details class="msg" data-kind="auto"><summary><b>${esc(m.from || FROM[m.kind])}</b> ${esc(m.text.split("\n")[0].slice(0, 140))}</summary>${time}<pre class="prose">${esc(m.text)}</pre>${cut(m)}</details>`;
+        out.push(fold(id, "auto", `<b>${esc(m.from || FROM[m.kind])}</b> ${brief(m.text)}`, time + prose(m) + cut(m)));
+        return;
       }
       const who = m.kind === "prompt" ? (subagent ? "Its task" : m.from ? `You, ${m.from}` : "You") : FROM[m.kind];
-      return `<article class="msg" data-kind="${esc(m.kind)}"><header><b>${esc(who)}</b>${time}</header><div class="prose">${esc(m.text)}</div>${cut(m)}</article>`;
-    }).join("");
+      out.push(`<article class="msg" data-kind="${esc(m.kind)}"><header><b>${esc(who)}</b>${time}</header>${prose(m)}${cut(m)}</article>`);
+    });
+    flush();
+    return out.join("");
   }
   function draw() {
     const s = find(key);
+    const opened = new Set([...box.querySelectorAll("details[open]")].map((el) => el.dataset.id));
     box.innerHTML = html(page.messages, Boolean(s?.of)) || `<p class="empty">Nothing was said here yet.</p>`;
+    for (const el of box.querySelectorAll("details")) el.open = opened.has(el.dataset.id);
     $("#talk-earlier").hidden = page.from === 0;
     $("#talk-later").hidden = page.end;
   }
@@ -82,11 +110,9 @@ export function createTalk({ esc, when, find, toolName, plural }) {
     if (!got) return;
     if (!got.messages.length) { page = { ...page, to: got.to, end: got.end }; return; }
     const low = dialog.scrollHeight - dialog.scrollTop - dialog.clientHeight < 80;
-    const opened = new Set([...box.children].map((el, i) => (el.open ? i : -1)));
     const follow = page.end && low;
     page = { ...page, to: got.to, end: got.end, messages: [...page.messages, ...got.messages] };
     draw();
-    [...box.children].forEach((el, i) => { if (opened.has(i)) el.open = true; });
     if (follow) dialog.scrollTop = dialog.scrollHeight;
   }
 

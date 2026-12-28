@@ -254,9 +254,30 @@ h4 { margin-top: 16px; font-size: 14px; font-weight: 600; }
 .msg { min-width: 0; }
 .msg header { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
 .msg header time { min-width: 0; }
-.msg[data-kind="prompt"] { padding: 12px 16px; background: var(--raise); border-radius: 4px; }
+.msg[data-kind="prompt"] { justify-self: end; max-width: 85%; padding: 12px 16px; background: var(--raise); border-radius: 12px 12px 2px 12px; }
 .msg[data-kind="note"] { color: var(--dim); }
-.prose { white-space: pre-wrap; overflow-wrap: anywhere; }
+.run { display: grid; gap: 8px; margin-top: 8px; padding-left: 16px; }
+.md { min-width: 0; overflow-wrap: anywhere; line-height: 1.6; }
+.md > * + *, .md li > * + *, .md blockquote > * + * { margin-top: 12px; }
+.md h4 { margin-top: 20px; font-size: 14px; }
+.md h4[data-level="1"] { font-size: 18px; }
+.md h4[data-level="2"] { font-size: 16px; }
+.md > h4:first-child { margin-top: 0; }
+.md :is(ul, ol) { margin-block: 0; padding-left: 24px; list-style: disc; }
+.md ol { list-style: decimal; }
+.md :is(p, h4, pre, .scroll, blockquote) + :is(ul, ol) { margin-top: 8px; }
+.md li { padding: 0; border: 0; }
+.md li + li { margin-top: 4px; }
+.md li > :is(ul, ol) { margin-top: 4px; }
+.md code { padding: 1px 4px; border-radius: 3px; background: var(--cell); font-size: 12.5px; }
+.msg[data-kind="prompt"] .md code { background: var(--bg); }
+.md pre code { padding: 0; background: none; font-size: inherit; }
+.md a { color: var(--accent); }
+.md hr { height: 1px; border: 0; background: var(--line); }
+.md blockquote { margin: 0; padding-left: 16px; border-left: 2px solid var(--line); color: var(--dim); }
+.md .scroll { overflow-x: auto; }
+.md table { width: auto; min-width: 50%; }
+.md td { min-width: 72px; overflow-wrap: break-word; }
 .msg summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: 13px; }
 .msg summary b { color: var(--text); font-weight: 600; }
 .msg[open] summary { white-space: normal; overflow-wrap: anywhere; }
