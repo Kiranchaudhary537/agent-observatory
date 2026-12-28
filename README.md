@@ -14,25 +14,29 @@ The pictures show invented data.
 
 ## Install
 
-You need [Go](https://go.dev/dl/) 1.23 or newer, and at least one of the three tools. There is no account and
-nothing to set up: it finds the session logs in your home folder.
+You need a Mac with macOS 13 or newer, and at least one of the three tools. There is no account and nothing to
+set up: it finds the session logs in your home folder.
+
+```sh
+curl -L https://github.com/Kiranchaudhary537/agent-observatory/releases/latest/download/observatory-mac.tar.gz | tar xz
+./observatory                 # opens http://127.0.0.1:47831
+```
+
+One file runs on Apple silicon and Intel. It is not signed by an Apple developer account, so if you download it
+in a browser instead, macOS blocks it the first time. To allow it, open System Settings, Privacy & Security, and
+choose **Open Anyway**.
+
+With [Go](https://go.dev/dl/) 1.23 or newer you can build it yourself:
 
 ```sh
 go install github.com/Kiranchaudhary537/agent-observatory/cmd/observatory@latest
-~/go/bin/observatory          # opens http://127.0.0.1:47831
-```
-
-Or from a copy of this repository:
-
-```sh
-go build -o observatory ./cmd/observatory
-./observatory
+~/go/bin/observatory
 ```
 
 | System | State |
 | --- | --- |
 | macOS | Works. This is where it is made and tested |
-| Linux | Builds, but has not been tested. Alerts need `notify-send` |
+| Linux | Builds with Go, but has not been tested. Alerts need `notify-send` |
 | Windows | Does not build |
 
 It looks only in the default folders below, so a moved one (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) is not found.
