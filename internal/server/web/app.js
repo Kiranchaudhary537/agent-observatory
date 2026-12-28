@@ -1,394 +1,1056 @@
-(() => {
-  const $ = (sel) => document.querySelector(sel);
-  const DAY = 86400e3;
-  const HARNESS = { "command-code": "Command Code", "claude-code": "Claude Code", codex: "Codex" };
-  const STATE = {
-    running: "Running", working: "Working", waiting: "Needs you", idle: "Your turn",
-    finished: "Finished", failed: "Failed", unknown: "Unknown",
-  };
-  const BASIS = {
-    observed: "Its log is being written right now.",
-    explicit: "The harness logged this status.",
-    inferred: "Status inferred from the last log entry.",
-  };
-  const RADIUS = { "command-code": 17, "claude-code": 31, codex: 45 };
-  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+import { createTerrain } from "./terrain.js";
+import { groups, draw } from "./network.js";
+import { rows as timeRows, crowd, bar, area } from "./timeline.js";
 
-  const filter = { harness: "all", days: 1, search: "", stat: null };
-  let snap = null;
-  let models = null;
-  let open = null; // key of the session in the inspector
-  let detail = null;
+const $ = (sel) => document.querySelector(sel);
+const HOUR = 3600e3;
+const DAY = 24 * HOUR;
+const LAST_DAY = 13; // logs older than 14 days are not loaded
+const HARNESS = { "claude-code": "Claude Code", "command-code": "Command Code", codex: "Codex" };
+const STATE = {
+  waiting: "Needs you", failed: "Failed", running: "Running", working: "Working",
+  idle: "Your turn", finished: "Finished", unknown: "Unknown",
+};
+const BASIS = {
+  observed: "Its log is being written right now.",
+  explicit: "The harness logged this status.",
+  inferred: "Status inferred from the last log entry.",
+};
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
-  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const key = (s) => s.harness + ":" + s.id;
-  const age = (iso) => Date.now() - new Date(iso);
-  const span = (ms) => {
-    const m = Math.max(0, Math.floor(ms / 60e3));
-    if (m < 1) return "under 1m";
-    if (m < 60) return m + "m";
-    if (m < 1440) return Math.floor(m / 60) + "h " + (m % 60) + "m";
-    return Math.floor(m / 1440) + "d";
-  };
-  const ago = (iso) => (age(iso) < 60e3 ? "just now" : span(age(iso)) + " ago");
-  const when = (iso) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-  const num = (n) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n || 0);
+let snap = null;
+let hours = []; // tokens and cost by session, hour and model
+let network = null; // subagents, and links between sessions
+let tracks = null; // when each session and subagent worked
+let results = {}; // commits, pull requests and files by session
+let using = {}; // commands, CPU and memory of open sessions
+let models = null;
+let hidden = new Set(); // projects, kept in this browser
+try { hidden = new Set(JSON.parse(localStorage.getItem("hidden") || "[]")); } catch { /* blocked storage: nothing is hidden */ }
+let open = null; // key of the session in the inspector
+let detail = null;
 
-  const isActive = (s) => s.state === "running" || s.state === "working";
-  const needsYou = (s) => s.state === "waiting" || (s.state === "failed" && age(s.lastEvent) < DAY);
-  const isToday = (iso) => new Date(iso).toDateString() === new Date().toDateString();
-
-  function matches(s) {
-    if (filter.harness !== "all" && s.harness !== filter.harness) return false;
-    if (filter.stat === "active" && !isActive(s)) return false;
-    if (filter.stat === "attention" && !needsYou(s)) return false;
-    if (filter.stat === "finished" && !(s.state === "finished" && isToday(s.lastEvent))) return false;
-    const hay = [s.title, s.project, s.model, HARNESS[s.harness], s.id].join(" ").toLowerCase();
-    return hay.includes(filter.search);
+// The URL holds the view and every filter, so a reload or a bookmark keeps them.
+const DEFAULTS = { view: "overview", days: "7", tool: "all", q: "", status: "", on: "", sort: "last", dir: "desc", metric: "output" };
+const state = Object.fromEntries(Object.entries(DEFAULTS).map(([k, v]) => [k, new URL(location.href).searchParams.get(k) ?? v]));
+function set(changes) {
+  Object.assign(state, changes);
+  const url = new URL(location.href);
+  for (const k in DEFAULTS) {
+    if (state[k] === DEFAULTS[k]) url.searchParams.delete(k);
+    else url.searchParams.set(k, state[k]);
   }
+  history.replaceState({}, "", url);
+  render();
+}
 
-  // Reuses elements by key, so updates never drop focus, hover or scroll.
-  function sync(parent, items, tag, className, html) {
-    const old = new Map([...parent.children].map((el) => [el.dataset.key, el]));
-    items.forEach((s, i) => {
-      const k = key(s);
-      const el = old.get(k) || Object.assign(document.createElement(tag), { className });
-      old.delete(k);
-      el.dataset.key = k;
-      el.dataset.state = s.state;
-      const next = html(s);
-      if (el._html !== next) el.innerHTML = el._html = next;
-      if (parent.children[i] !== el) parent.insertBefore(el, parent.children[i] || null);
-    });
-    old.forEach((el) => el.remove());
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const key = (s) => s.harness + ":" + s.id;
+const age = (iso) => Date.now() - new Date(iso);
+const span = (ms) => {
+  const m = Math.max(0, Math.floor(ms / 60e3));
+  if (m < 1) return "under 1m";
+  if (m < 60) return m + "m";
+  if (m < 1440) return Math.floor(m / 60) + "h " + (m % 60) + "m";
+  return Math.floor(m / 1440) + "d";
+};
+const ago = (iso) => (age(iso) < 60e3 ? "just now" : span(age(iso)) + " ago");
+const when = (iso) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const num = (n) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n || 0);
+const plural = (n, word, many = word + "s") => `${n} ${n === 1 ? word : many}`;
+const money = (n) => "$" + (n >= 1000 ? Math.round(n).toLocaleString("en") : n.toFixed(2));
+const sum = (list, field) => list.reduce((total, x) => total + x[field], 0);
+const hourStart = (h) => new Date(h + ":00");
+const midnight = (back) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - back); return d; };
+const pad = (n) => String(n).padStart(2, "0");
+const dateOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+const isActive = (s) => s.state === "running" || s.state === "working";
+const needsYou = (s) => s.state === "waiting" || (s.state === "failed" && age(s.lastEvent) < DAY);
+const STATS = { attention: needsYou, active: isActive, finished: (s) => s.state === "finished" };
+const atRisk = (sub) => sub.state === "blocked" || (sub.windows || []).some((w) => w.usedPercent >= 80);
+const ofTool = (id) => state.tool === "all" || id === state.tool;
+// Command Code logs a cost for every reply; the others often log none.
+const costMissing = (s) => s.harness !== "command-code" && !s.costUsd && s.outputTokens > 0;
+
+// 24 hours is the last 24 clock hours; longer ranges are whole days, today included.
+function since(days) {
+  if (days > 1) return midnight(days - 1);
+  const d = new Date();
+  d.setMinutes(0, 0, 0);
+  return new Date(d - 23 * HOUR);
+}
+
+const projectOf = (s) => s.project || "Unknown project";
+function matches(s) {
+  if (!ofTool(s.harness) || hidden.has(projectOf(s))) return false;
+  const hay = [s.title, s.project, s.gitBranch !== "HEAD" && s.gitBranch, s.model, HARNESS[s.harness], STATE[s.state], s.stuck && "May be stuck", s.id, ...(s.used || [])]
+    .filter(Boolean).join("\n").toLowerCase();
+  return state.q.toLowerCase().split(/\s+/).every((word) => hay.includes(word));
+}
+
+// Everything on the page is drawn from this one selection, so the numbers agree.
+function select() {
+  const from = since(Number(state.days));
+  const matching = snap.sessions.filter(matches);
+  const inRange = matching.filter((s) => isActive(s) || needsYou(s) || new Date(s.lastEvent) >= from);
+  const pick = STATS[state.status];
+  const sessions = pick ? inRange.filter(pick) : inRange;
+  const keys = new Set((pick ? matching.filter(pick) : matching).map(key));
+  const all = hours.filter((h) => keys.has(h.session));
+  return { from, inRange, sessions, all, used: all.filter((h) => hourStart(h.hour) >= from) };
+}
+
+const status = (s) => `<span class="status" data-state="${s.stuck ? "stuck" : esc(s.state)}">${s.stuck ? "May be stuck" : STATE[s.state] || "Unknown"}</span>`;
+const doing = (s) => (!s.stuck ? s.activity
+  : s.stuck.kind === "quiet" ? `No output for ${span(age(s.lastEvent))}. ${s.activity}`
+  : `The same error came back ${s.stuck.count} times`);
+const tool = (s) => `<span class="tool"><i class="key" data-harness="${esc(s.harness)}"></i>${esc(HARNESS[s.harness])}</span>`;
+
+// Reuses elements by key, so updates never drop focus, hover or scroll.
+function sync(parent, items, tag, className, html) {
+  const old = new Map([...parent.children].map((el) => [el.dataset.key, el]));
+  items.forEach((s, i) => {
+    const k = key(s);
+    const el = old.get(k) || Object.assign(document.createElement(tag), { className });
+    old.delete(k);
+    el.dataset.key = k;
+    el.dataset.state = s.state;
+    const next = html(s);
+    if (el._html !== next) el.innerHTML = el._html = next;
+    if (parent.children[i] !== el) parent.insertBefore(el, parent.children[i] || null);
+  });
+  old.forEach((el) => el.remove());
+}
+function put(sel, html) {
+  const el = $(sel);
+  if (el._html !== html) el.innerHTML = el._html = html;
+}
+
+// Marks run in only when you change the question, never when live data arrives.
+let asked = "", arrived = 0;
+function arrive() {
+  const now = JSON.stringify(state) + !hours.length;
+  if (now === asked) return;
+  asked = now;
+  $("main").classList.remove("arrive");
+  void $("main").offsetWidth; // restarts the animation
+  $("main").classList.add("arrive");
+  clearTimeout(arrived);
+  arrived = setTimeout(() => $("main").classList.remove("arrive"), 1000); // so live updates do not replay it
+}
+
+function render() {
+  if (!snap) return;
+  const sel = select();
+  const plans = snap.subscriptions.filter((sub) => ofTool(sub.id));
+  const cleared = state.tool === "all" && !state.q && !state.status;
+  const filtered = !cleared || hidden.size > 0;
+
+  for (const stat in STATS) {
+    $("#n-" + stat).textContent = sel.inRange.filter(STATS[stat]).length;
+    $(`[data-stat=${stat}]`).setAttribute("aria-pressed", state.status === stat);
   }
+  const waiting = snap.sessions.filter((s) => needsYou(s) && !hidden.has(projectOf(s))).length;
+  renderProjectsMenu();
+  document.title = (waiting ? `(${waiting}) ` : "") + "Agent Observatory";
+  const missing = sel.sessions.filter(costMissing).length;
+  $("#n-tokens").textContent = num(sum(sel.used, "output"));
+  $("#n-cost").textContent = money(sum(sel.used, "costUsd"));
+  $("#n-cost-label").textContent = missing ? `estimated, ${missing} not logged` : "estimated at list price";
+  $("#n-quota").textContent = plans.filter(atRisk).length;
 
-  const status = (s) =>
-    `<span class="status" data-state="${esc(s.state)}">${STATE[s.state] || "Unknown"}</span>`;
+  for (const [id, field] of [["#view-tabs", "view"], ["#range-chips", "days"], ["#harness-chips", "tool"], ["#metric", "metric"]]) {
+    for (const b of $(id).children) b.setAttribute("aria-pressed", b.dataset.value === state[field]);
+  }
+  if (document.activeElement !== $("#search")) $("#search").value = state.q;
+  $("#clear").hidden = cleared;
 
-  const card = (s) => `
-    <span class="card-side">${status(s)}<span class="dim">${esc(span(new Date(s.lastEvent) - new Date(s.started)))} long, ${esc(ago(s.lastEvent))}</span></span>
-    <span class="card-main">
+  for (const v of ["overview", "board", "timeline", "connections", "table"]) $("#view-" + v).hidden = state.view !== v;
+  const none = state.view !== "overview" && !sel.sessions.length;
+  $("#none").hidden = !none;
+  $("#none").textContent = snap.loading ? "Reading session logs…" : filtered
+    ? "No session matches these filters in this period. Try a longer period, clear the filters, or show hidden projects."
+    : "No sessions in this period. Try a longer one.";
+  if (state.view === "overview") renderOverview(sel, plans, filtered);
+  if (state.view === "board") renderBoard(sel);
+  if (state.view === "timeline") renderTimeline(sel);
+  if (state.view === "connections") renderConnections(sel);
+  if (state.view === "table") renderTable(sel);
+  arrive();
+  if (open) refreshInspector();
+}
+
+// Projects menu. Hiding a project removes it from every view and total.
+function renderProjectsMenu() {
+  const names = [...new Set([...snap.sessions.map(projectOf), ...hidden])].sort((a, b) => a.localeCompare(b));
+  $("#projects-label").textContent = hidden.size ? `${plural(hidden.size, "project")} hidden` : "All projects";
+  const focused = document.activeElement?.closest?.("#projects-list input")?.value;
+  put("#projects-list", names.map((n) => `<label><input type="checkbox" value="${esc(n)}"${hidden.has(n) ? "" : " checked"}>${esc(n)}</label>`).join("")
+    + (hidden.size ? `<button class="btn" id="show-all">Show all projects</button>` : ""));
+  if (focused) $(`#projects-list input[value="${CSS.escape(focused)}"]`)?.focus();
+}
+function hide(name, on) {
+  if (on) hidden.add(name);
+  else hidden.delete(name);
+  try { localStorage.setItem("hidden", JSON.stringify([...hidden])); } catch { /* lasts until reload */ }
+  render();
+}
+$("#projects-list").addEventListener("change", (e) => hide(e.target.value, !e.target.checked));
+$("#projects-list").addEventListener("click", (e) => {
+  if (e.target.id !== "show-all") return;
+  hidden.clear();
+  hide("", false);
+  $("#projects-label").focus();
+});
+document.addEventListener("click", (e) => { if (!e.composedPath().includes($("#projects-menu"))) $("#projects-menu").open = false; });
+$("#projects-menu").addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  $("#projects-menu").open = false;
+  $("#projects-label").focus();
+});
+
+// What an open session is running and using
+const bytes = (n) => (n >= 2 ** 30 ? (n / 2 ** 30).toFixed(1) + " GB" : n < 2 ** 20 ? "under 1 MB" : Math.round(n / 2 ** 20) + " MB");
+const load = (u) => `${Math.round(u.cpu)}% CPU, ${bytes(u.memory)}`;
+const toolName = (t) => (t.startsWith("mcp__") ? t.split("__").slice(1).join(" ").replaceAll("_", " ") : t);
+const callText = (c) => c.what || c.command || toolName(c.tool);
+function running(s) {
+  const calls = isActive(s) && using[key(s)]?.calls;
+  if (!calls?.length || s.stuck) return doing(s);
+  const c = calls.at(-1);
+  return `${c.command ? "Running: " : c.what ? toolName(c.tool) + ": " : "Using "}${callText(c)}, ${span(age(c.at))}${calls.length > 1 ? `, and ${calls.length - 1} more` : ""}`;
+}
+const loadOf = (s) => (using[key(s)]?.open ? `<span>${load(using[key(s)])}</span>` : "");
+const lines = (r) => (r.added || r.removed ? ` <span class="dim">+${r.added.toLocaleString("en")} −${r.removed.toLocaleString("en")}</span>` : "");
+const outcome = (s) => {
+  const r = results[key(s)];
+  return !r ? "" : [r.commits.length && plural(r.commits.length, "commit"), r.prs.length && plural(r.prs.length, "PR"),
+    !r.commits.length && r.edited.length && `${plural(r.edited.length, "file")} edited`].filter(Boolean).join(", ");
+};
+async function loadLive() {
+  if (document.hidden || !snap || snap.loading) return;
+  try { using = await (await fetch("/api/live")).json(); } catch { using = {}; }
+  if (state.view === "overview" || state.view === "board" || open) render();
+}
+setInterval(loadLive, 3e3);
+document.addEventListener("visibilitychange", loadLive);
+
+// Overview
+function renderOverview(sel, plans, filtered) {
+  const now = sel.sessions.filter((s) => isActive(s) || needsYou(s));
+  sync($("#now-list"), now, "button", "row", (s) => `
+    ${status(s)}<span class="when">${esc(ago(s.lastEvent))}</span>
+    <span class="goal">${esc(s.title)}</span>
+    <span class="doing">${esc(running(s))}${s.subagents ? `, ${plural(s.subagents, "subagent")} running` : ""}</span>
+    <span class="meta">${tool(s)}<span>${esc(projectOf(s))}</span>${loadOf(s)}</span>`);
+  const shown = sel.sessions.filter((s) => using[key(s)]?.open);
+  const total = (f) => shown.reduce((n, s) => n + using[key(s)][f], 0);
+  $("#now-use").textContent = shown.length ? `${plural(shown.length, "open Claude session")} ${shown.length === 1 ? "uses" : "use"} ${load({ cpu: total("cpu"), memory: total("memory") })}, with everything ${shown.length === 1 ? "it" : "they"} started. 100% is one CPU core.` : "";
+  $("#now-empty").hidden = now.length > 0;
+  $("#now-empty").textContent = snap.loading ? "Reading session logs…"
+    : filtered ? "Nothing running or waiting matches these filters."
+    : "All clear. Nothing is running or waiting for you.";
+  renderTerrain(sel, now.filter(isActive).length);
+  renderTrend(sel);
+  bars("#projects", group(sel.used, (h) => sessionOf(h)?.project || "Unknown project"));
+  bars("#used", group(sel.used.filter((h) => h.model && !h.model.startsWith("agent:")), (h) => h.model));
+  put("#subs", plans.map(subscription).join(""));
+}
+
+const sessionOf = (h) => snap.sessions.find((s) => key(s) === h.session);
+
+const cellText = (h) => `${pad(h)}:00 to ${pad((h + 1) % 24)}:00`;
+const dayText = (d, o = { weekday: "short", day: "numeric", month: "short" }) => d.toLocaleDateString([], o);
+const shortDay = (d) => `${dayText(d, { weekday: "short" })} ${d.getDate()}`;
+let cells = [];
+const terrain = createTerrain($("#terrain"), {
+  calm,
+  format: num,
+  onHover: (at) => describeHour(at),
+  onPick: (at) => showDay(LAST_DAY - at.day),
+});
+function renderTerrain(sel, active) {
+  const grid = Array.from({ length: 14 }, () => Array(24).fill(0));
+  const byDate = Object.fromEntries(grid.map((_, i) => [dateOf(midnight(LAST_DAY - i)), i]));
+  cells = [];
+  for (const h of sel.all) {
+    const [date, hour] = h.hour.split("T");
+    const day = byDate[date];
+    if (day === undefined) continue;
+    grid[day][+hour] += h.output;
+    const c = ((cells[day] ||= [])[+hour] ||= { cost: 0, sessions: new Set() });
+    c.cost += h.costUsd;
+    c.sessions.add(h.session);
+  }
+  cells.grid = grid;
+  const max = Math.max(...grid.flat());
+  $("#terrain-max").textContent = num(max);
+  $("#beacon").hidden = !active;
+  $("#beacon span").textContent = `${active} working`;
+  const range = Number(state.days);
+  terrain.set({
+    grid,
+    max,
+    labels: grid.map((_, i) => shortDay(midnight(LAST_DAY - i))),
+    fromDay: range === 1 ? 12 : 14 - range,
+    beacon: active ? $("#beacon") : null,
+  });
+  if (!described) describeHour(null);
+}
+let described = null;
+function describeHour(at) {
+  described = at;
+  const g = cells.grid;
+  if (!g) return;
+  let text = "";
+  let peak = at;
+  if (!at) {
+    let max = 0;
+    g.forEach((row, day) => row.forEach((v, hour) => { if (v > max) { max = v; peak = { day, hour }; } }));
+    if (!peak) { $("#terrain-readout").textContent = "No tokens written by these sessions in the last 14 days."; return; }
+    text = "Busiest hour: ";
+  }
+  const c = cells[peak.day]?.[peak.hour];
+  text += `${dayText(midnight(LAST_DAY - peak.day))}, ${cellText(peak.hour)}. `;
+  $("#terrain-readout").textContent = text + (c && g[peak.day][peak.hour]
+    ? `${num(g[peak.day][peak.hour])} tokens written in ${plural(c.sessions.size, "session")}, ${money(c.cost)} estimated.`
+    : "No tokens written.");
+}
+$("#turn-left").addEventListener("click", () => terrain.turn(-0.5));
+$("#turn-right").addEventListener("click", () => terrain.turn(0.5));
+$("#flat").addEventListener("click", () => {
+  const on = !terrain.isFlat();
+  terrain.flat(on);
+  $("#flat").setAttribute("aria-pressed", on);
+  $("#turn-left").disabled = $("#turn-right").disabled = on;
+});
+
+if (innerWidth <= 640) $("#flat").click(); // too narrow to read depth, so start flat
+
+// Columns by hour for 24 hours, otherwise by day.
+function renderTrend(sel) {
+  const byHour = state.days === "1";
+  const slots = byHour
+    ? Array.from({ length: 24 }, (_, i) => new Date(+sel.from + i * HOUR))
+    : Array.from({ length: +state.days }, (_, i) => midnight(+state.days - 1 - i));
+  const id = (d) => (byHour ? `${dateOf(d)}T${pad(d.getHours())}` : dateOf(d));
+  const tools = Object.keys(HARNESS).filter(ofTool);
+  const data = new Map(slots.map((d) => [id(d), { d, output: 0, costUsd: 0, by: {} }]));
+  for (const h of sel.used) {
+    const slot = data.get(byHour ? h.hour : h.hour.slice(0, 10));
+    if (!slot) continue;
+    const t = h.session.split(":")[0];
+    const part = (slot.by[t] ||= { output: 0, costUsd: 0 });
+    for (const f of ["output", "costUsd"]) { slot[f] += h[f]; part[f] += h[f]; }
+  }
+  const f = state.metric;
+  const show = f === "output" ? num : money;
+  const top = nice(Math.max(...[...data.values()].map((s) => s[f])));
+  const W = Math.max(280, $("#trend").clientWidth), H = 210, L = 52, B = 26, T = 8;
+  const step = (W - L) / slots.length, bw = Math.min(24, step * 0.7);
+  const y = (v) => T + (H - T - B) * (1 - v / top);
+  let svg = [0, 0.5, 1].map((k) => `<line class="grid" x1="${L}" x2="${W}" y1="${y(top * k)}" y2="${y(top * k)}"/><text x="${L - 8}" y="${y(top * k) + 4}" text-anchor="end">${esc(f === "output" ? num(top * k) : "$" + num(top * k))}</text>`).join("");
+  const every = Math.ceil(slots.length / Math.floor((W - L) / 62));
+  [...data.values()].forEach((s, i) => {
+    const x = L + step * i + (step - bw) / 2;
+    let base = 0;
+    const parts = tools.filter((t) => s.by[t]?.[f]);
+    const shapes = parts.map((t, j) => {
+      const y0 = y(base), y1 = y((base += s.by[t][f]));
+      const h = Math.max(1, y0 - y1 - (j ? 2 : 0));
+      const r = j === parts.length - 1 ? Math.min(4, h) : 0;
+      return `<path data-harness="${t}" d="M${x} ${y1 + h}V${y1 + r}q0-${r} ${r}-${r}h${bw - 2 * r}q${r} 0 ${r} ${r}V${y1 + h}z"/>`;
+    }).join("");
+    const label = byHour ? pad(s.d.getHours()) + ":00" : shortDay(s.d);
+    const title = byHour ? `${dayText(s.d)}, ${cellText(s.d.getHours())}` : dayText(s.d);
+    const tip = [title, `${show(s[f])} ${f === "output" ? "tokens written" : "estimated"}`, ...(parts.length > 1 ? parts.map((t) => `${HARNESS[t]} ${show(s.by[t][f])}`) : [])].join("\n");
+    svg += `<g class="col" tabindex="0" role="button" data-tip="${esc(tip)}" aria-label="${esc(tip.replaceAll("\n", ", "))}. Open this day." data-day="${Math.round((midnight(0) - new Date(s.d).setHours(0, 0, 0, 0)) / DAY)}">
+      <rect class="hit" x="${L + step * i}" y="${T}" width="${step}" height="${H - T}"/>${shapes}${i % every ? "" : `<text x="${x + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(label)}</text>`}</g>`;
+  });
+  put("#trend", `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="group" aria-label="${f === "output" ? "Tokens written" : "Estimated cost"} over time">${svg}</svg>`);
+  put("#legend", tools.length > 1 ? tools.map((t) => tool({ harness: t })).join("") : "");
+}
+function nice(v) {
+  if (!v) return 1;
+  const p = 10 ** Math.floor(Math.log10(v));
+  return [1, 2, 4, 5, 10].find((m) => m * p >= v) * p;
+}
+
+function group(list, name) {
+  const out = new Map();
+  for (const h of list) {
+    const k = name(h);
+    const g = out.get(k) || out.set(k, { name: k, output: 0, costUsd: 0 }).get(k);
+    g.output += h.output;
+    g.costUsd += h.costUsd;
+  }
+  return [...out.values()];
+}
+function bars(sel, groups) {
+  const f = state.metric;
+  const rows = groups.filter((g) => g[f] > 0).sort((a, b) => b[f] - a[f]);
+  const max = rows[0]?.[f];
+  const shown = rows.slice(0, 7);
+  const rest = rows.slice(7);
+  put(sel, shown.map((g) => `<button class="bar" data-search="${esc(g.name)}" title="Show only ${esc(g.name)}">
+    <span class="name">${esc(g.name)}</span><span class="value">${f === "output" ? num(g[f]) : money(g[f])}</span>
+    <span class="track"><i style="transform:scaleX(${g[f] / max})"></i></span></button>`).join("")
+    + (rest.length ? `<p class="dim">${plural(rest.length, "other")}: ${f === "output" ? num(sum(rest, f)) : money(sum(rest, f))}</p>` : "")
+    || `<p class="empty">Nothing used in this period.</p>`);
+}
+
+const soon = (iso) => new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+function subscription(sub) {
+  const windows = (sub.windows || []).map((w) => {
+    if (w.usedPercent == null) return `<p class="dim">${esc(w.name)}: reset since the last reading</p>`;
+    const used = Math.min(100, Math.round(w.usedPercent));
+    const left = new Date(w.resetsAt) - Date.now();
+    const start = w.startsAt && new Date(w.startsAt);
+    const pace = start ? Math.min(100, Math.max(0, 100 * (new Date(sub.readAt) - start) / (new Date(w.resetsAt) - start))) : null;
+    const forecast = w.runsOutAt ? (new Date(w.runsOutAt) > Date.now()
+      ? `At this pace it runs out ${soon(w.runsOutAt)}, before it resets`
+      : `At this pace it ran out ${soon(w.runsOutAt)}, after the last reading`)
+      : w.endPercent ? `At this pace, about ${Math.round(w.endPercent)}% used by the reset`
+      : used < 100 ? "Too little used to forecast" : "";
+    return `<div class="quota" data-level="${used >= 100 ? "none" : used >= 80 ? "low" : "ok"}">
+      <span>${esc(w.name)}</span><span>${used}% used</span>
+      <div class="meter"><i style="transform:scaleX(${used / 100})"></i>${pace == null ? "" : `<b style="left:${pace}%" title="Where steady use would have been at this reading"></b>`}</div>
+      <span class="dim">Resets in ${esc(span(left))}</span>
+      ${forecast ? `<span class="forecast${w.runsOutAt ? " warn" : ""}">${esc(forecast)}</span>` : ""}
+    </div>`;
+  }).join("");
+  return `<section class="sub" data-state="${esc(sub.state)}">
+    <h3><i class="key" data-harness="${esc(sub.id)}"></i>${esc(sub.name)}${sub.plan ? ` <span class="dim">${esc(sub.plan)} plan</span>` : ""}</h3>
+    ${sub.detail ? `<p class="sub-detail">${esc(sub.detail)}</p>` : ""}
+    ${windows}
+    ${sub.readAt ? `<p class="dim">Read ${esc(ago(sub.readAt))}</p>` : ""}
+  </section>`;
+}
+
+// Board. Columns follow the status each agent reports, so nothing is dragged.
+const COLUMNS = [
+  ["Needs you", needsYou, "Nothing is waiting for you."],
+  ["Working", isActive, "No agent is working."],
+  ["Your turn", (s) => s.state === "idle" || s.state === "unknown", "No reply is waiting."],
+  ["Finished", STATS.finished, "Nothing finished in this period."],
+  ["Failed earlier", (s) => s.state === "failed" && !needsYou(s), "No earlier failures."],
+];
+const perSession = (used, field) => {
+  const out = {};
+  for (const h of used) out[h.session] = (out[h.session] || 0) + h[field];
+  return out;
+};
+const columnOf = (s) => COLUMNS.findIndex(([, has]) => has(s));
+let placed = null;
+function renderBoard(sel) {
+  const board = $("#view-board");
+  if (!board.children.length) {
+    board.innerHTML = COLUMNS.map(([name], i) => `<section class="lane" data-lane="${i}" aria-labelledby="lane-${i}">
+      <div class="lane-head"><h2 id="lane-${i}">${name}</h2><b></b><span class="dim"></span></div><div class="cards"></div><p class="empty"></p></section>`).join("");
+  }
+  const tokens = perSession(sel.used, "output");
+  const next = new Map(sel.sessions.map((s) => [key(s), columnOf(s)]));
+  const draw = () => COLUMNS.forEach(([, , empty], i) => {
+    const lane = board.children[i];
+    const cards = sel.sessions.filter((s) => next.get(key(s)) === i);
+    lane.querySelector("b").textContent = cards.length;
+    lane.querySelector(".dim").textContent = cards.length ? `${num(cards.reduce((n, s) => n + (tokens[key(s)] || 0), 0))} tokens` : "";
+    lane.querySelector(".empty").textContent = cards.length ? "" : empty;
+    sync(lane.querySelector(".cards"), cards, "button", "card", (s) => `
       <span class="goal">${esc(s.title)}</span>
-      <span class="meta"><span>${esc(HARNESS[s.harness])}</span>${[s.model, s.project, s.gitBranch !== "HEAD" && s.gitBranch]
-        .filter(Boolean).map((v) => `<span>${esc(v)}</span>`).join("")}</span>
-    </span>
-    <span class="card-doing">${esc(s.activity)}${s.subagents ? `<span class="dim">${s.subagents} subagent${s.subagents > 1 ? "s" : ""} running</span>` : ""}</span>`;
-
-  const row = (s) => `
-    <td>${status(s)}</td>
-    <td class="goal"><button>${esc(s.title)}</button></td>
-    <td class="col-harness">${esc(HARNESS[s.harness])}</td>
-    <td class="col-project">${esc(s.project || "Unknown")}</td>
-    <td class="nowrap">${esc(ago(s.lastEvent))}</td>`;
-
-  function render() {
-    if (!snap) return;
-    const { counts, sessions } = snap;
-    $("#n-active").textContent = counts.active;
-    $("#n-attention").textContent = counts.attention;
-    $("#n-finished").textContent = counts.finishedToday;
-    $("#n-quota").textContent = counts.quotaAtRisk;
-
-    const shown = sessions.filter(matches);
-    const now = shown.filter((s) => isActive(s) || needsYou(s));
-    const recent = shown.filter((s) => !isActive(s) && !needsYou(s) && age(s.lastEvent) < filter.days * DAY);
-    const filtered = filter.stat || filter.search || filter.harness !== "all";
-
-    sync($("#now-list"), now, "button", "card", card);
-    sync($("#recent-body"), recent, "tr", "", row);
-    $("#recent-table").hidden = !recent.length;
-    $("#now-empty").hidden = now.length > 0;
-    $("#now-empty").textContent = snap.loading ? "Reading session logs…"
-      : filtered ? "Nothing running matches these filters."
-      : "Nothing is running. Start an agent in any harness and it shows up here.";
-    $("#recent-empty").hidden = recent.length > 0;
-    $("#recent-empty").textContent = snap.loading ? "Reading session logs…"
-      : filtered ? "No recent session matches these filters."
-      : "No sessions in this period. Try a longer one.";
-
-    renderSky(shown);
-    const subs = snap.subscriptions.map(subscription).join("");
-    if ($("#subs")._html !== subs) $("#subs").innerHTML = $("#subs")._html = subs;
-    if (open) refreshInspector();
-  }
-
-  // One turn of the disc is 24 hours. "Now" is at the front, older is clockwise.
-  function renderSky(sessions) {
-    const day = sessions.filter((s) => age(s.lastEvent) < DAY && RADIUS[s.harness]);
-    sync($("#dots"), day, "button", "dot", (s) => `<i></i><span>${esc(s.title)}</span>`);
-    const last = {};
-    const byAge = day.map((s, i) => [s, $("#dots").children[i]]).sort(([a], [b]) => age(a.lastEvent) - age(b.lastEvent));
-    byAge.forEach(([s, el]) => {
-      let a = Math.PI / 2 + (Math.max(0, age(s.lastEvent)) / DAY) * 2 * Math.PI;
-      // Nudge neighbours apart so each stays clickable.
-      if (s.harness in last) a = Math.max(a, last[s.harness] + 6 / RADIUS[s.harness]);
-      last[s.harness] = a;
-      el.tabIndex = -1;
-      el.style.left = 50 + RADIUS[s.harness] * Math.cos(a) + "%";
-      el.style.top = 50 + RADIUS[s.harness] * Math.sin(a) + "%";
-    });
-  }
-
-  function subscription(sub) {
-    const windows = (sub.windows || []).map((w) => {
-      if (w.usedPercent == null) {
-        return `<p class="dim">${esc(w.name)}: reset since the last reading</p>`;
-      }
-      const left = Math.max(0, Math.round(100 - w.usedPercent));
-      return `<div class="quota" data-level="${left <= 0 ? "none" : left <= 20 ? "low" : "ok"}">
-        <span>${esc(w.name)}</span><span>${left}% left</span>
-        <div class="bar"><i style="transform:scaleX(${left / 100})"></i></div>
-        <span class="dim">Resets ${esc(when(w.resetsAt))}</span>
-      </div>`;
-    }).join("");
-    const doing = sub.state === "missing" ? "" : sub.active ? `${sub.active} active` : "No agent running";
-    return `<section class="sub" data-state="${esc(sub.state)}">
-      <h3>${esc(sub.name)}${sub.plan ? ` <span class="dim">${esc(sub.plan)} plan</span>` : ""}</h3>
-      ${sub.detail ? `<p class="sub-detail">${esc(sub.detail)}</p>` : ""}
-      ${doing ? `<p>${doing}</p>` : ""}
-      ${windows}
-      ${sub.models ? `<p class="dim">Recently used ${esc(sub.models.join(", "))}</p>` : ""}
-      ${sub.readAt ? `<p class="dim">Last known ${esc(ago(sub.readAt))}</p>` : ""}
-    </section>`;
-  }
-
-  // Inspector. The URL is the source of truth, so Back closes it.
-  const urlSession = () => new URL(location.href).searchParams.get("session");
-  function setURL(k, method) {
-    const url = new URL(location.href);
-    if (k) url.searchParams.set("session", k);
-    else url.searchParams.delete("session");
-    history[method]({}, "", url);
-  }
-  function showInspector(k) {
-    if (!snap.sessions.some((s) => key(s) === k)) return;
-    open = k;
-    detail = null;
-    refreshInspector();
-    if (!$("#inspector").open) $("#inspector").showModal();
-  }
-  function followURL() {
-    const k = urlSession();
-    if (k && snap) showInspector(k);
-    else if ($("#inspector").open) $("#inspector").close();
-  }
-
-  async function refreshInspector() {
-    const s = snap.sessions.find((x) => key(x) === open);
-    if (!s) return;
-    fillInspector(s);
-    if (detail && detail.lastEvent === s.lastEvent) return;
-    const k = open;
-    try {
-      const res = await fetch("/api/session?" + new URLSearchParams({ harness: s.harness, id: s.id }));
-      if (!res.ok || open !== k) return;
-      detail = await res.json();
-      fillInspector(s);
-    } catch { /* offline: the header already says so, and the next update retries */ }
-  }
-
-  function fillInspector(s) {
-    const d = detail || {};
-    $("#insp-state").innerHTML = status(s);
-    $("#insp-title").textContent = s.title;
-    $("#insp-note").textContent = `${s.activity}. ${BASIS[s.stateBasis] || ""}` +
-      (s.goalDerived ? " The goal is your first message, shortened." : "");
-    const facts = [
-      ["Harness", HARNESS[s.harness]],
-      ["Model", s.model],
-      ["Project", d.cwd || s.project],
-      ["Branch", s.gitBranch],
-      ["Started", when(s.started)],
-      ["Last activity", `${when(s.lastEvent)} (${ago(s.lastEvent)})`],
-      ["Your messages", s.turns],
-      ["Subagents running", s.subagents],
-      ["Tokens", s.inputTokens && `${num(s.inputTokens)} in (${num(s.cacheTokens)} cached), ${num(s.outputTokens)} out`],
-      ["Cost at list price", s.costUsd && "$" + s.costUsd.toFixed(2)],
-      ["Session ID", s.id],
-    ];
-    $("#insp-facts").innerHTML = facts.filter(([, v]) => v)
-      .map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("");
-    // Newest first; repeats of the same step collapse into one line.
-    const steps = [];
-    for (const ev of (d.events || []).slice().reverse()) {
-      const last = steps[steps.length - 1];
-      if (last && last.label === ev.label) last.n++;
-      else steps.push({ ...ev, n: 1 });
-    }
-    $("#insp-events").innerHTML = steps.map((ev) =>
-      `<li data-kind="${esc(ev.kind)}"><time>${esc(when(ev.time))}</time>${esc(ev.label)}${ev.n > 1 ? ` <span class="dim">${ev.n} times</span>` : ""}</li>`
-    ).join("") || "<li>Loading…</li>";
-  }
-
-  function renderModels() {
-    if (!models) return;
-    const words = $("#models-search").value.toLowerCase().split(/\s+/).filter(Boolean);
-    const rows = models.filter((m) => {
-      const hay = [m.id, m.name, m.group, m.free && "free", m.openWeight && "open",
-        m.starred && "starred", m.accessible ? "available" : "locked"].join(" ").toLowerCase();
-      return words.every((w) => hay.includes(w));
-    });
-    $("#models-count").textContent = models.length
-      ? `${rows.length} of ${models.length} models`
-      : "No model catalog found. Open Command Code once so it can download one.";
-    $("#models-body").innerHTML = rows.map((m) => {
-      const price = m.free ? "Free" : m.inputCost == null || m.outputCost == null ? "Not listed" : `$${m.inputCost} / $${m.outputCost}`;
-      return `<tr${m.accessible ? "" : ' class="locked"'}>
-        <td>${m.starred ? '<span title="Starred">★</span> ' : ""}${esc(m.name)}${m.openWeight ? ' <span class="tag">open</span>' : ""}<div class="dim">${esc(m.id)}</div></td>
-        <td class="nowrap">${m.context ? num(m.context) : "Unknown"}</td>
-        <td class="nowrap">${price}</td>
-        <td class="nowrap">${m.accessible ? "Available" : `Needs ${esc(m.minPlan)}`}</td>
-      </tr>`;
-    }).join("");
-  }
-
-  // Daily summary
-  const LAST_DAY = 13; // logs older than 14 days are not loaded
-  let daysBack = 0;
-  const cost = (u, missing) => (u.costUsd ? `$${u.costUsd.toFixed(2)}${missing ? " or more" : ""}` : missing ? "cost not logged" : "$0.00");
-  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-  const usage = (u) => `${num(u.input)} tokens in (${num(u.cached)} cached), ${num(u.output)} out`;
-
-  async function loadDay(back) {
-    daysBack = Math.min(LAST_DAY, Math.max(0, back));
-    const asked = daysBack;
-    const d = new Date();
-    d.setDate(d.getDate() - daysBack);
-    const date = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
-    $("#day-h").textContent = daysBack === 0 ? "Today" : daysBack === 1 ? "Yesterday"
-      : d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
-    $("#day-prev").disabled = daysBack === LAST_DAY;
-    $("#day-next").disabled = daysBack === 0;
-    try {
-      const day = await (await fetch("/api/day?date=" + date)).json();
-      if (asked === daysBack) renderDay(day);
-    } catch {
-      $("#day-total").textContent = "Could not load this day. Check that the dashboard is still running.";
-      $("#day-note").textContent = "";
-      $("#day-projects").innerHTML = "";
-    }
-  }
-
-  function renderDay(day) {
-    $("#day-total").textContent = day.sessions
-      ? `${plural(day.sessions, "session")}, ${day.finished} finished. ${usage(day.usage)}. ${cost(day.usage, day.costMissing)}.`
-      : "No agent worked on this day.";
-    $("#day-note").textContent = !day.sessions ? "" : "Costs are estimates at list price, not what your subscription charged."
-      + (day.costMissing ? ` ${plural(day.costMissing, "session")} logged no cost, so the total is incomplete.` : "");
-    $("#day-projects").innerHTML = day.projects.map((p) => `<section>
-      <h3>${esc(p.name)}</h3>
-      <p class="dim">${esc(usage(p.usage))}, ${esc(cost(p.usage, p.costMissing))}</p>
-      <ul>${p.sessions.map((s) => `<li><button data-day-key="${esc(key(s))}">
-        ${status(s)}<span>${esc(s.title)}<span class="dim">${esc(HARNESS[s.harness])}, ${plural(s.usage.turns, "message")} from you, ${num(s.usage.output)} tokens out</span></span>
-      </button></li>`).join("")}</ul>
-    </section>`).join("");
-  }
-
-  $("#day-btn").addEventListener("click", () => {
-    $("#day").showModal();
-    loadDay(0);
+      ${i < 2 || s.state === "failed" ? `<span class="doing">${esc(running(s))}</span>` : ""}
+      ${outcome(s) ? `<span class="doing">${outcome(s)}</span>` : ""}
+      <span class="meta">${tool(s)}<span>${esc(s.project || "Unknown project")}</span></span>
+      <span class="meta"><span>${esc(ago(s.lastEvent))}</span><span>${num(tokens[key(s)])} tokens</span>${i < 2 ? loadOf(s) : ""}</span>`);
   });
-  $("#day-prev").addEventListener("click", () => loadDay(daysBack + 1));
-  $("#day-next").addEventListener("click", () => loadDay(daysBack - 1));
-  $("#day-projects").addEventListener("click", (e) => {
-    const k = e.target.closest("[data-day-key]")?.dataset.dayKey;
-    if (!k) return;
-    setURL(k, "pushState");
-    showInspector(k); // opens above the summary, so closing it returns here
+  // When an agent changes status, its card travels to the new column.
+  const moved = placed && !calm.matches && document.startViewTransition && !document.querySelector("dialog[open]")
+    ? [...next].filter(([k, col]) => placed.has(k) && placed.get(k) !== col).map(([k]) => k) : [];
+  placed = next;
+  if (!moved.length) return draw();
+  const name = (on) => moved.forEach((k, i) => {
+    const el = board.querySelector(`[data-key="${CSS.escape(k)}"]`);
+    if (el) el.style.viewTransitionName = on ? "moved-" + i : "";
   });
+  name(true);
+  document.startViewTransition(() => { draw(); name(true); }).finished.finally(() => name(false));
+}
 
-  // Controls
-  function chips(sel, apply) {
-    $(sel).addEventListener("click", (e) => {
-      const btn = e.target.closest(".chip");
-      if (!btn) return;
-      for (const b of $(sel).children) b.setAttribute("aria-pressed", b === btn);
-      apply(btn.dataset.value);
-      render();
-    });
+// Timeline
+const opened = new Set(); // sessions with their subagents listed
+let axis = null; // the drawn range, for the pointer
+function renderTimeline(sel) {
+  const days = Array.from({ length: +state.days === 1 ? 2 : +state.days }, (_, i) => dateOf(midnight(i))); // latest first
+  const on = days.includes(state.on) ? state.on : "";
+  const start = on ? midnight(days.indexOf(on)) : sel.from;
+  const next = new Date(start);
+  next.setDate(next.getDate() + 1);
+  let from = +start, to = on ? +next : Date.now();
+  $("#time-h").textContent = on ? dayText(start, { weekday: "long", month: "long", day: "numeric" }) : state.days === "1" ? "Last 24 hours" : `Last ${state.days} days`;
+  $("#time-prev").disabled = on === days.at(-1);
+  $("#time-next").disabled = !on || on === days[0];
+  $("#time-all").disabled = !on;
+  const list = tracks ? timeRows(sel.sessions, tracks, from, to, key) : [];
+  const busy = crowd(list);
+  const add = (f) => list.reduce((n, r) => n + r[f], 0);
+  const agents = list.reduce((n, r) => n + r.agents.length, 0);
+  $("#time-sum").textContent = !tracks ? "Reading the timeline…" : !list.length ? ""
+    : `${plural(list.length, "session")}${agents ? ` and ${plural(agents, "subagent")}` : ""} did ${long(add("working") + add("helped"))} of work in ${long(busy.busy)}. `
+      + `At most ${busy.peak} worked at once, ${dayText(new Date(busy.at), { weekday: "short" })} ${clock(busy.at)}. `
+      + (add("waiting") ? `They waited ${long(add("waiting"))} for your answers. ` : "") + (add("quiet") + add("agentsQuiet") ? `${long(add("quiet") + add("agentsQuiet"))} passed mid-task with no output.` : "");
+  $("#time-empty").hidden = !tracks || list.length > 0 || !sel.sessions.length;
+  $("#lanes").hidden = !list.length;
+  if (!list.length) return;
+  if (on) { // only the hours with something in them
+    const spans = list.flatMap((r) => [r, ...r.agents]).flatMap((x) => x.spans);
+    from = new Date(Math.min(...spans.map((s) => s.from))).setMinutes(0, 0, 0); // local hours: some zones are half an hour off
+    to = new Date(Math.max(...spans.map((s) => s.to)) + HOUR - 1).setMinutes(0, 0, 0);
   }
-  chips("#harness-chips", (v) => { filter.harness = v; });
-  chips("#range-chips", (v) => { filter.days = Number(v); });
-  $("#search").addEventListener("input", (e) => {
-    filter.search = e.target.value.trim().toLowerCase();
-    render();
-  });
-  $(".summary").addEventListener("click", (e) => {
-    const stat = e.target.closest(".stat")?.dataset.stat;
-    if (!stat) return;
-    if (stat === "quota") {
-      $("#subs-h").scrollIntoView({ block: "center" });
-      $("#subs-h").focus();
-      return;
-    }
-    filter.stat = filter.stat === stat ? null : stat;
-    document.querySelectorAll(".stat[aria-pressed]").forEach((b) =>
-      b.setAttribute("aria-pressed", b.dataset.stat === filter.stat));
-    render();
-  });
-  document.addEventListener("click", (e) => {
-    const k = e.target.closest("[data-key]")?.dataset.key;
-    if (k) {
-      setURL(k, "pushState");
-      showInspector(k);
-    }
-  });
-  document.querySelectorAll("dialog").forEach((d) => d.addEventListener("click", (e) => {
-    if (e.target === d || e.target.closest("[data-close]")) d.close();
-  }));
-  $("#inspector").addEventListener("close", () => {
-    open = null;
-    if (urlSession()) setURL(null, "replaceState");
-  });
-  window.addEventListener("popstate", followURL);
-  $("#models-search").addEventListener("input", renderModels);
-  $("#models-btn").addEventListener("click", async () => {
-    $("#models-plan").textContent = snap ? snap.plan.toUpperCase() : "";
-    $("#models").showModal();
-    try {
-      models = await (await fetch("/api/models")).json();
-      renderModels();
-    } catch {
-      $("#models-count").textContent = "Could not load models. Check that the dashboard is still running.";
-    }
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "/" && !document.querySelector("dialog[open]") && !e.target.matches("input")) {
-      e.preventDefault();
-      $("#search").focus();
-    }
-  });
+  axis = { from, to, list: new Map() };
 
-  // Depth follows the pointer: the disc leans, and so does the card under it.
-  document.addEventListener("pointermove", (e) => {
-    if (calm.matches || e.pointerType !== "mouse") return;
-    const el = e.target.closest?.(".card, .sky");
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    el.style.setProperty("--px", ((e.clientX - r.left) / r.width - 0.5).toFixed(3));
-    el.style.setProperty("--py", ((e.clientY - r.top) / r.height - 0.5).toFixed(3));
-  });
-  document.addEventListener("pointerout", (e) => {
-    const el = e.target.closest?.(".card, .sky");
-    if (el && !el.contains(e.relatedTarget)) {
-      el.style.removeProperty("--px");
-      el.style.removeProperty("--py");
-    }
-  });
-
-  const live = new EventSource("/api/events");
-  const fresh = (text, stale) => {
-    $("#freshness").textContent = text;
-    $("#freshness").classList.toggle("stale", stale);
+  const at = (t) => 100 * (t - from) / (to - from);
+  const ticks = [];
+  if (on || state.days === "1") {
+    const t = new Date(from);
+    const step = Math.ceil((to - from) / HOUR / 8);
+    for (; +t <= to; t.setHours(t.getHours() + step)) ticks.push(`<span style="left:${at(+t)}%">${clock(+t)}</span>`);
+  } else {
+    for (let i = days.length - 1; i >= 0; i--) ticks.push(`<button data-on="${days[i]}" style="left:${at(+midnight(i))}%;width:${100 / days.length}%" title="Show only this day">${shortDay(midnight(i))}</button>`);
+  }
+  const lane = (id, spans, kind = "") => {
+    axis.list.set(id, spans);
+    return `<svg class="lane-bar ${kind}" data-lane-id="${esc(id)}" viewBox="0 0 1000 10" preserveAspectRatio="none" aria-hidden="true">${bar(spans, from, to)}</svg>`;
   };
-  live.addEventListener("snapshot", (e) => {
-    const first = !snap || snap.loading;
-    snap = JSON.parse(e.data);
-    fresh(snap.loading ? "Reading logs…" : "Live", false);
-    render();
-    if (first) followURL();
+  const tasks = new Map((network?.subagents || []).map((a) => [a.id, a.task]));
+  const scroll = $("#lanes").scrollTop;
+  const focused = document.activeElement?.closest?.("#lanes [data-key], #lanes [data-open], #lanes [data-on]");
+  const again = focused && ["key", "open", "on"].filter((k) => focused.dataset[k]).map((k) => `[data-${k}="${CSS.escape(focused.dataset[k])}"]`)[0];
+  const before = $("#lanes")._html;
+  put("#lanes", `<div class="lane-row axis"><span class="dim">Working at once, up to ${busy.peak}</span><div class="plot"><svg class="crowd" viewBox="0 0 1000 40" preserveAspectRatio="none" aria-hidden="true"><path d="${area(busy, from, to)}"/></svg><div class="ticks">${ticks.join("")}</div></div><span></span></div>`
+    + list.map((r) => {
+      const k = key(r.s);
+      const words = [r.working && `worked ${long(r.working)}`, r.waiting && `waited ${long(r.waiting)}`, r.quiet && `quiet ${long(r.quiet)}`].filter(Boolean).join(", ") || "only subagents worked";
+      const show = opened.has(k);
+      return `<div class="lane-row"><div class="who"><button class="goal" data-key="${esc(k)}" title="${esc(r.s.title)}">${esc(r.s.title)}</button>
+        <span class="meta">${status(r.s)}<span class="kind">${esc(r.s.project || "Unknown project")}</span></span></div>
+        <div class="plot">${lane(k, r.spans)}${r.agents.length && !show ? lane(k + " agents", r.agents.flatMap((a) => a.spans), "helper") : ""}</div>
+        <div class="took"><span>${words}</span>${r.agents.length ? `<button class="link" data-open="${esc(k)}" aria-expanded="${show}">${show ? "Hide" : "Show"} ${plural(r.agents.length, "subagent")}</button>` : ""}</div></div>`
+        + (show ? r.agents.map((a) => `<div class="lane-row sub-row"><span class="who"><button class="goal" data-key="${esc(r.s.harness)}:${esc(a.id)}" title="${esc(tasks.get(a.id) || "")}">${esc(tasks.get(a.id) || "Subagent")}</button></span><div class="plot">${lane(a.id, a.spans, "helper")}</div><span class="took">worked ${long(a.spans.reduce((n, s) => n + (s.kind === "working" ? s.to - s.from : 0), 0))}</span></div>`).join("") : "");
+    }).join(""));
+  if ($("#lanes")._html === before) return;
+  $("#lanes").scrollTop = scroll;
+  if (again) $("#lanes " + again)?.focus({ preventScroll: true });
+}
+const clock = (t) => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const long = (ms) => { const m = Math.round(ms / 60e3); return m < 1 ? "under 1m" : m < 60 ? m + "m" : `${Math.floor(m / 60)}h ${m % 60}m`; };
+const SPAN = { working: "Working", waiting: "Waiting for your answer", quiet: "No output" };
+$("#lanes").addEventListener("pointermove", (e) => {
+  const el = e.target.closest("[data-lane-id]");
+  if (!el) return tip(null);
+  const r = el.getBoundingClientRect();
+  const t = axis.from + (axis.to - axis.from) * (e.clientX - r.left) / r.width;
+  const near = (axis.to - axis.from) * 4 / r.width; // four pixels of grace
+  const s = axis.list.get(el.dataset.laneId)?.find((x) => t >= x.from - near && t <= x.to + near);
+  if (!s) return tip(null);
+  tip({ dataset: { tip: `${SPAN[s.kind]}, ${long(s.to - s.from)}\n${dayText(new Date(s.from))}, ${clock(s.from)} to ${clock(s.to)}` },
+    getBoundingClientRect: () => ({ left: e.clientX, width: 0, top: r.top }) });
+});
+$("#lanes").addEventListener("pointerleave", () => tip(null));
+$("#lanes").addEventListener("click", (e) => {
+  const day = e.target.closest("[data-on]")?.dataset.on;
+  if (day) return set({ on: day });
+  const bar = e.target.closest("[data-lane-id]")?.dataset.laneId; // a session, its folded subagents, or one subagent
+  if (bar && !bar.endsWith(" agents")) {
+    const k = bar.includes(":") ? bar : network?.subagents.find((a) => a.id === bar)?.session.split(":")[0] + ":" + bar;
+    setURL(k, "pushState");
+    return showInspector(k);
+  }
+  const k = bar ? bar.slice(0, -" agents".length) : e.target.closest("[data-open]")?.dataset.open;
+  if (!k) return;
+  if (!opened.delete(k)) opened.add(k);
+  render();
+});
+const moveDay = (by) => {
+  const d = state.on ? new Date(state.on + "T00:00") : midnight(-1);
+  d.setDate(d.getDate() + by);
+  set({ on: dateOf(d) });
+};
+$("#time-prev").addEventListener("click", () => moveDay(-1));
+$("#time-next").addEventListener("click", () => moveDay(1));
+$("#time-all").addEventListener("click", () => set({ on: "" }));
+
+// Connections
+const expanded = new Set(); // sessions with all their subagents shown
+function renderConnections(sel) {
+  if (!network) return put("#net-summary", "Reading connections…");
+  const tokens = perSession(sel.used, "output");
+  const list = groups(sel.sessions, network, sel.from, key);
+  const live = (g) => g.nodes.some((n) => isActive(n.s) || n.agents.some((a) => a.state === "running"));
+  const last = (g) => Math.max(...g.nodes.map((n) => +new Date(n.s.lastEvent)));
+  list.sort((a, b) => live(b) - live(a) || last(b) - last(a));
+  const joined = list.reduce((n, g) => n + g.nodes.length, 0);
+  const agents = list.reduce((n, g) => n + g.nodes.reduce((m, x) => m + x.agents.length, 0), 0);
+  put("#net-summary", sel.sessions.length ? `${plural(joined, "session")} worked with others, using ${plural(agents, "subagent")}. ${plural(sel.sessions.length - joined, "session")} worked alone and ${sel.sessions.length - joined === 1 ? "is" : "are"} not drawn.` : "");
+  $("#net-legend").hidden = !list.length;
+  const focused = document.activeElement?.closest?.("#nets [data-key], #nets [data-more]");
+  const again = focused && (focused.dataset.key ? `[data-key="${CSS.escape(focused.dataset.key)}"]` : `[data-more="${CSS.escape(focused.dataset.more)}"]`);
+  const scrolls = Object.fromEntries([...document.querySelectorAll("#nets .stage-scroll")].map((el) => [el.parentElement.dataset.group, el.scrollLeft]));
+  const before = $("#nets")._html;
+  put("#nets", list.map((g) => {
+    const projects = [...new Set(g.nodes.map((n) => n.s.project || "Unknown project"))].join(", ");
+    const n = g.nodes.reduce((m, x) => m + x.agents.length, 0);
+    return `<section class="cluster" data-group="${esc(g.id)}"><h2>${esc(projects)}</h2>
+      <p class="dim">${plural(g.nodes.length, "session")}${n ? `, ${plural(n, "subagent")}` : ""}, ${num(g.nodes.reduce((m, x) => m + (tokens[key(x.s)] || 0), 0))} tokens written</p>
+      ${draw(g, expanded, { key, esc, num, status, tool, plural, tokens, active: isActive })}</section>`;
+  }).join(""));
+  if ($("#nets")._html === before) return;
+  document.querySelectorAll("#nets .stage-scroll").forEach((el) => { el.scrollLeft = scrolls[el.parentElement.dataset.group] || 0; });
+  if (again) $("#nets " + again)?.focus({ preventScroll: true });
+}
+$("#nets").addEventListener("click", (e) => {
+  const k = e.target.closest("[data-more]")?.dataset.more;
+  if (!k) return;
+  if (!expanded.delete(k)) expanded.add(k);
+  render();
+});
+// Pointing at a card lights up its own links.
+for (const type of ["pointerover", "focusin"]) $("#nets").addEventListener(type, (e) => {
+  const el = e.target.closest(".node, .agent");
+  const id = el?.dataset.id || el?.dataset.key;
+  document.querySelectorAll("#nets .edge").forEach((p) => p.classList.toggle("lit", Boolean(id) && (p.dataset.a === id || p.dataset.b === id)));
+});
+
+// Table
+const ORDER = Object.keys(STATE);
+const FIELDS = [
+  ["state", "Status", (s) => ORDER.indexOf(s.state), "asc"],
+  ["goal", "Goal", (s) => s.title.toLowerCase(), "asc"],
+  ["tool", "Tool", (s) => HARNESS[s.harness], "asc"],
+  ["project", "Project", (s) => (s.project || "").toLowerCase(), "asc"],
+  ["model", "Latest model", (s) => s.model || "", "asc"],
+  ["turns", "Your messages", (s) => s.period.turns, "desc"],
+  ["out", "Tokens written", (s) => s.period.output, "desc"],
+  ["cost", "Estimated cost", (s) => s.period.costUsd, "desc"],
+  ["result", "Results", (s) => results[key(s)]?.commits.length || 0, "desc"],
+  ["last", "Last activity", (s) => +new Date(s.lastEvent), "desc"],
+];
+function renderTable(sel) {
+  const [, , value] = FIELDS.find(([id]) => id === state.sort) || FIELDS.at(-1);
+  const sign = state.dir === "asc" ? 1 : -1;
+  // Like every total on the page, these count the chosen period, not the session's whole life.
+  const by = Object.fromEntries(["turns", "output", "costUsd"].map((f) => [f, perSession(sel.used, f)]));
+  const rows = sel.sessions.map((s) => ({ ...s, period: Object.fromEntries(Object.keys(by).map((f) => [f, by[f][key(s)] || 0])) })).sort((a, b) => {
+    const x = value(a), y = value(b);
+    return x < y ? -sign : x > y ? sign : new Date(b.lastEvent) - new Date(a.lastEvent);
   });
-  live.onerror = () => fresh("Disconnected, retrying", true);
-  setInterval(() => { if (!document.hidden) render(); }, 20e3); // keeps "5m ago" honest
-})();
+  put("#sort", FIELDS.map(([id, name]) => `<th scope="col" class="c-${id}"${id === state.sort ? ` aria-sort="${state.dir}ending"` : ""}><button data-sort="${id}">${name}</button></th>`).join(""));
+  $("#sessions").hidden = !rows.length;
+  const max = Math.max(1, ...rows.map((s) => s.period.output));
+  sync($("#rows"), rows, "tr", "", (s) => `
+    <td>${status(s)}</td>
+    <td class="c-goal"><button>${esc(s.title)}</button></td>
+    <td class="c-tool">${tool(s)}</td>
+    <td class="c-project">${esc(s.project || "Unknown")}</td>
+    <td class="c-model">${esc(s.model || "Unknown")}</td>
+    <td class="c-turns n">${s.period.turns}</td>
+    <td class="c-out n">${num(s.period.output)}<span class="track"><i style="transform:scaleX(${s.period.output / max})"></i></span></td>
+    <td class="c-cost n">${costMissing(s) ? "Not logged" : money(s.period.costUsd)}</td>
+    <td class="c-result">${outcome(s) || '<span class="dim">None seen</span>'}</td>
+    <td class="c-last n">${esc(ago(s.lastEvent))}</td>`);
+}
+$("#sort").addEventListener("click", (e) => {
+  const id = e.target.closest("[data-sort]")?.dataset.sort;
+  if (!id) return;
+  const natural = FIELDS.find((f) => f[0] === id)[3];
+  set({ sort: id, dir: id !== state.sort ? natural : state.dir === "asc" ? "desc" : "asc" });
+  $(`[data-sort=${id}]`).focus();
+});
+
+// Inspector. The URL is the source of truth, so Back closes it.
+const urlSession = () => new URL(location.href).searchParams.get("session");
+function setURL(k, method) {
+  const url = new URL(location.href);
+  if (k) url.searchParams.set("session", k);
+  else url.searchParams.delete("session");
+  history[method]({}, "", url);
+}
+// find returns a session, or a subagent in the same shape.
+function find(k) {
+  const s = snap.sessions.find((x) => key(x) === k);
+  if (s) return s;
+  const a = network?.subagents.find((x) => x.session.split(":")[0] + ":" + x.id === k);
+  const parent = a && snap.sessions.find((x) => key(x) === a.session);
+  return parent && { ...a, harness: parent.harness, title: a.task, project: parent.project, of: a.session, kind: a.type, outputTokens: a.output,
+    ...(detail?.id === a.id ? { inputTokens: detail.inputTokens, cacheTokens: detail.cacheTokens, activity: detail.activity } : {}) };
+}
+function showInspector(k) {
+  if (!find(k)) return;
+  open = k;
+  detail = null;
+  $("#stop-btn").hidden = $("#open-link").hidden = $("#copy-cmd").hidden = true;
+  $("#stop-result").textContent = $("#open-note").textContent = "";
+  $("#insp-events").innerHTML = "";
+  refreshInspector();
+  if (!$("#inspector").open) $("#inspector").showModal();
+}
+function followURL() {
+  const k = urlSession();
+  if (k && snap) showInspector(k);
+  else if ($("#inspector").open) $("#inspector").close();
+}
+async function refreshInspector() {
+  const s = find(open);
+  if (!s) return;
+  fillInspector(s);
+  if (!s.of) offerStop(s);
+  if (detail && detail.lastEvent === s.lastEvent) return;
+  const k = open;
+  try {
+    const res = await fetch("/api/session?" + new URLSearchParams({ harness: s.harness, id: s.id }));
+    if (!res.ok || open !== k) return;
+    detail = await res.json();
+    fillInspector(find(k));
+  } catch { /* offline: the header already says so, and the next update retries */ }
+}
+
+// Stop. The server checks the confirmed process again before it acts.
+let target = null;
+async function findProcess(s) {
+  if (s.harness !== "claude-code") return null;
+  const res = await fetch("/api/process?" + new URLSearchParams({ id: s.id }));
+  return res.ok ? res.json() : null;
+}
+async function offerStop(s) {
+  const k = key(s);
+  const proc = await findProcess(s).catch(() => null);
+  if (open === k) $("#stop-btn").hidden = !proc;
+}
+$("#stop-btn").addEventListener("click", async () => {
+  const s = snap.sessions.find((x) => key(x) === open);
+  if (!s) return;
+  $("#stop-result").textContent = "";
+  const proc = await findProcess(s).catch(() => null);
+  if (open !== key(s)) return;
+  if (!proc) {
+    $("#stop-btn").hidden = true;
+    $("#stop-result").textContent = "This session is no longer running.";
+    return;
+  }
+  target = proc;
+  $("#stop-h").textContent = `Stop "${s.title}"?`;
+  $("#stop-where").textContent = [s.project, proc.app, STATE[s.state]].filter(Boolean).join(", ");
+  $("#stop").showModal();
+});
+$("#stop-yes").addEventListener("click", async () => {
+  const proc = target;
+  const k = open;
+  $("#stop").close();
+  $("#stop-btn").disabled = true;
+  $("#stop-result").textContent = "Stopping…";
+  let text;
+  try {
+    const res = await fetch("/api/stop", { method: "POST", body: JSON.stringify(proc) });
+    if (!res.ok) text = `Not stopped: ${(await res.text()).trim()}.`;
+    else if ((await res.json()).exited) text = "Stopped. The saved chat is kept.";
+    else text = "Still running after 10 seconds. It was not forced to quit, so close it in its own app.";
+  } catch {
+    text = "The dashboard did not answer, so the session may or may not have stopped.";
+  }
+  $("#stop-btn").disabled = false;
+  if (open !== k) return;
+  $("#stop-result").textContent = text;
+  refreshInspector();
+});
+
+$("#copy-cmd").addEventListener("click", async () => {
+  const command = detail?.open?.command;
+  if (!command) return;
+  try {
+    await navigator.clipboard.writeText(command);
+    $("#stop-result").textContent = "Copied. Paste it in a terminal to continue this chat.";
+  } catch {
+    $("#stop-result").textContent = "Could not copy. Run this in a terminal: " + command;
+  }
+});
+$("#test-alert").addEventListener("click", async () => {
+  let text = "The dashboard did not answer.";
+  try {
+    const res = await fetch("/api/test-alert", { method: "POST" });
+    text = res.ok
+      ? "Sent. If you saw nothing in 5 seconds, allow Script Editor in System Settings, Notifications, and check Focus."
+      : `Not sent: ${(await res.text()).trim()}.`;
+  } catch { /* the text already says so */ }
+  $("#alert-result").textContent = text;
+});
+
+function fillInspector(s) {
+  const d = detail || {};
+  const go = d.open || {};
+  $("#open-link").hidden = !go.url;
+  if (go.url) {
+    $("#open-link").href = go.url;
+    $("#open-link").textContent = `Open in ${go.app}`;
+  }
+  $("#copy-cmd").hidden = !go.command;
+  $("#open-note").textContent = go.note || "";
+  $("#insp-state").innerHTML = status(s);
+  $("#insp-title").textContent = s.title;
+  $("#parent-btn").hidden = !s.of;
+  $("#hide-btn").textContent = hidden.has(projectOf(s)) ? "Show this project" : "Hide this project";
+  fillLive(s);
+  fillResult(s);
+  $("#insp-note").textContent = s.of ? `A subagent of “${find(s.of)?.title}”.${s.state === "running" && s.activity ? ` ${s.activity}.` : ""}` : `${doing(s)}. ${s.stuck ? "It may still be fine, for example during a long build." : BASIS[s.stateBasis] || ""}` +
+    (s.goalDerived ? " The goal is your first message, shortened." : "");
+  const facts = [
+    ["Harness", HARNESS[s.harness]],
+    ["Subagent type", s.kind],
+    ["Model", s.model],
+    ["Project", d.cwd || s.project],
+    ["Branch", s.gitBranch || d.gitBranch],
+    ["Started", when(s.started)],
+    ["Last activity", `${when(s.lastEvent)} (${ago(s.lastEvent)})`],
+    ["Your messages", !s.of && s.turns],
+    ["Subagents running", s.subagents],
+    ["Tokens", s.inputTokens && `${num(s.inputTokens)} in (${num(s.cacheTokens)} cached), ${num(s.outputTokens)} out`],
+    ["Cost at list price", s.costUsd && "$" + s.costUsd.toFixed(2)],
+    [s.of ? "Subagent ID" : "Session ID", s.id],
+  ];
+  $("#insp-facts").innerHTML = facts.filter(([, v]) => v)
+    .map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("");
+  // Newest first; repeats of the same step collapse into one line.
+  const steps = [];
+  for (const ev of (d.events || []).slice().reverse()) {
+    const last = steps[steps.length - 1];
+    if (last && last.label === ev.label) last.n++;
+    else steps.push({ ...ev, n: 1 });
+  }
+  $("#insp-events").innerHTML = steps.map((ev) =>
+    `<li data-kind="${esc(ev.kind)}"><time>${esc(when(ev.time))}</time>${esc(s.of && ev.label === "You sent a message" ? "Given its task" : ev.label)}${ev.n > 1 ? ` <span class="dim">${ev.n} times</span>` : ""}</li>`
+  ).join("") || "<li>Loading…</li>";
+}
+
+function fillLive(s) {
+  const u = using[s.of || key(s)];
+  const calls = (u?.calls || []).filter((c) => !s.of || c.agent === s.id);
+  const html = calls.map((c) => `<p><b>${esc(callText(c))}</b><span class="dim">${callText(c) === toolName(c.tool) ? "For" : esc(toolName(c.tool)) + ", for"} ${span(age(c.at))}${c.agent && !s.of ? ", in a subagent" : ""}</span></p>${c.command && c.command !== callText(c) ? `<pre>${esc(c.command)}</pre>` : ""}`).join("")
+    + (u?.open && !s.of ? `<p>${load(u)}, with everything it started. 100% is one CPU core.</p>`
+      + (u.procs.length ? `<table class="procs"><thead><tr><th>Program</th><th class="n">CPU</th><th class="n">Memory</th><th class="n">Running for</th></tr></thead><tbody>${u.procs.map((p) => `<tr><td>${esc(p.name)}</td><td class="n">${Math.round(p.cpu)}%</td><td class="n">${bytes(p.memory)}</td><td class="n">${esc(p.for)}</td></tr>`).join("")}</tbody></table>` : "") : "");
+  $("#insp-live").hidden = !html;
+  put("#insp-live > div", html);
+}
+const MANY = 12;
+const fold = (items) => items.slice(0, MANY).join("") + (items.length > MANY ? `<details><summary>Show ${items.length - MANY} more</summary>${items.slice(MANY).join("")}</details>` : "");
+function fillResult(s) {
+  const all = results[s.of || key(s)];
+  const r = all && { ...all, commits: all.commits.filter((c) => !s.of || c.by === s.id) };
+  const html = !r ? "" : (r.commits.length ? (s.of ? "" : `<p>${plural(r.commits.length, "commit")} changed ${plural(r.files, "file")}.${lines(r)}</p>`) + fold(r.commits.map((c) => `<details class="commit"><summary><b>${esc(c.title)}</b>
+      <span class="dim">${esc(c.hash)} in ${esc(c.repo)}, ${esc(when(c.at))}, ${plural(c.files.length, "file")}</span></summary>${fold(c.files.map((f) => `<p class="file">${esc(f.path)}${lines(f)}</p>`))}</details>`)) : "")
+    + (!s.of && r.prs.length ? `<h4>${plural(r.prs.length, "pull request")} opened</h4>${fold(r.prs.map((u) => `<p><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u.replace("https://github.com/", "").replace("/pull/", " #"))}</a></p>`))}` : "")
+    + (!s.of && r.edited.length ? `<h4>${plural(r.edited.length, "file")} edited, not in ${r.commits.length ? "these commits" : "a commit by this session"}</h4>${fold(r.edited.map((f) => `<p class="file">${esc(f)}</p>`))}` : "");
+  $("#insp-result").hidden = !html;
+  put("#insp-result > div", html);
+}
+$("#parent-btn").addEventListener("click", () => {
+  const k = find(open)?.of;
+  if (!k) return;
+  setURL(k, "pushState");
+  showInspector(k);
+});
+$("#hide-btn").addEventListener("click", () => {
+  const name = projectOf(find(open));
+  hide(name, !hidden.has(name));
+  if (hidden.has(name)) $("#inspector").close();
+});
+
+function renderModels() {
+  if (!models) return;
+  const words = $("#models-search").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = models.filter((m) => {
+    const hay = [m.id, m.name, m.group, m.free && "free", m.openWeight && "open",
+      m.starred && "starred", m.accessible ? "available" : "locked"].join(" ").toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+  $("#models-count").textContent = models.length
+    ? `${rows.length} of ${models.length} models`
+    : "No model catalog found. Open Command Code once so it can download one.";
+  $("#models-body").innerHTML = rows.map((m) => {
+    const price = m.free ? "Free" : m.inputCost == null || m.outputCost == null ? "Not listed" : `$${m.inputCost} / $${m.outputCost}`;
+    return `<tr${m.accessible ? "" : ' class="locked"'}>
+      <td>${m.starred ? '<span title="Starred">★</span> ' : ""}${esc(m.name)}${m.openWeight ? ' <span class="tag">open</span>' : ""}<div class="dim">${esc(m.id)}</div></td>
+      <td class="nowrap">${m.context ? num(m.context) : "Unknown"}</td>
+      <td class="nowrap">${price}</td>
+      <td class="nowrap">${m.accessible ? "Available" : `Needs ${esc(m.minPlan)}`}</td>
+    </tr>`;
+  }).join("");
+}
+
+// Daily summary, from the same hours as the charts and under the same filters.
+let daysBack = 0;
+const cost = (u, missing) => (u ? `${money(u)}${missing ? " or more" : ""}` : missing ? "cost not logged" : "$0.00");
+const usage = (list) => `${num(sum(list, "output"))} tokens written, ${num(sum(list, "input"))} read (${num(sum(list, "cached"))} from cache)`;
+function showDay(back) {
+  daysBack = Math.min(LAST_DAY, Math.max(0, back));
+  const d = midnight(daysBack);
+  $("#day-h").textContent = daysBack === 0 ? "Today" : daysBack === 1 ? "Yesterday" : dayText(d, { weekday: "long", month: "long", day: "numeric" });
+  $("#day-prev").disabled = daysBack === LAST_DAY;
+  $("#day-next").disabled = daysBack === 0;
+  const date = dateOf(d);
+  const list = select().all.filter((h) => h.hour.startsWith(date));
+  const projects = new Map();
+  for (const h of list) {
+    const s = sessionOf(h);
+    if (!s) continue;
+    const name = s.project || "Unknown project";
+    const p = projects.get(name) || projects.set(name, { hours: [], sessions: new Map() }).get(name);
+    p.hours.push(h);
+    const mine = p.sessions.get(s) || p.sessions.set(s, []).get(s);
+    mine.push(h);
+  }
+  const sessions = [...projects.values()].flatMap((p) => [...p.sessions.keys()]);
+  const missing = sessions.filter(costMissing).length;
+  $("#day-total").textContent = sessions.length
+    ? `${plural(sessions.length, "session")}. ${usage(list)}. ${cost(sum(list, "costUsd"), missing)}.`
+    : "No agent worked on this day.";
+  $("#day-note").textContent = !sessions.length ? "" : "Costs are estimates at list price, not what your subscription charged."
+    + (missing ? ` ${plural(missing, "session")} logged no cost, so the total is incomplete.` : "");
+  const byOutput = (a, b) => sum(b[1].hours || b[1], "output") - sum(a[1].hours || a[1], "output");
+  $("#day-projects").innerHTML = [...projects].sort(byOutput).map(([name, p]) => `<section>
+    <h3>${esc(name)}</h3>
+    <p class="dim">${esc(usage(p.hours))}, ${esc(cost(sum(p.hours, "costUsd"), [...p.sessions.keys()].some(costMissing)))}</p>
+    ${[...p.sessions].sort(byOutput).map(([s, h]) => `<button class="row" data-day-key="${esc(key(s))}">
+      ${status(s)}<span class="when">${num(sum(h, "output"))} tokens</span><span class="goal">${esc(s.title)}</span>
+      <span class="meta">${tool(s)}<span>${plural(sum(h, "turns"), "message")} from you</span></span></button>`).join("")}
+  </section>`).join("");
+  if (!$("#day").open) $("#day").showModal();
+}
+$("#day-btn").addEventListener("click", () => snap && showDay(0));
+$("#day-prev").addEventListener("click", () => showDay(daysBack + 1));
+$("#day-next").addEventListener("click", () => showDay(daysBack - 1));
+$("#day-projects").addEventListener("click", (e) => {
+  const k = e.target.closest("[data-day-key]")?.dataset.dayKey;
+  if (!k) return;
+  setURL(k, "pushState");
+  showInspector(k); // opens above the summary, so closing it returns here
+});
+
+// Controls
+for (const [id, field] of [["#view-tabs", "view"], ["#range-chips", "days"], ["#harness-chips", "tool"], ["#metric", "metric"]]) {
+  $(id).addEventListener("click", (e) => {
+    const value = e.target.closest("button")?.dataset.value;
+    if (value) set(field === "days" ? { days: value, on: "" } : { [field]: value });
+  });
+}
+$("#search").addEventListener("input", (e) => set({ q: e.target.value.trim() }));
+$("#clear").addEventListener("click", () => {
+  $("#search").value = "";
+  set({ tool: "all", q: "", status: "" });
+  $("#search").focus();
+});
+$(".readouts").addEventListener("click", (e) => {
+  const stat = e.target.closest("[data-stat]")?.dataset.stat;
+  if (stat) set({ status: state.status === stat ? "" : stat });
+});
+document.addEventListener("click", (e) => {
+  const name = e.target.closest("[data-search]")?.dataset.search;
+  if (name) {
+    $("#search").value = name;
+    set({ q: name });
+    return;
+  }
+  const day = e.target.closest("[data-day]")?.dataset.day;
+  if (day) return showDay(Number(day));
+  const k = e.target.closest("[data-key]")?.dataset.key;
+  if (k) {
+    setURL(k, "pushState");
+    showInspector(k);
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "/" && !document.querySelector("dialog[open]") && !e.target.matches("input")) {
+    e.preventDefault();
+    $("#search").focus();
+  }
+  if (e.key === "Enter" && e.target.dataset?.day) showDay(Number(e.target.dataset.day));
+});
+document.querySelectorAll("dialog").forEach((d) => d.addEventListener("click", (e) => {
+  if (e.target === d || e.target.closest("[data-close]")) d.close();
+}));
+$("#inspector").addEventListener("close", () => {
+  open = null;
+  if (urlSession()) setURL(null, "replaceState");
+});
+window.addEventListener("popstate", followURL);
+$("#models-search").addEventListener("input", renderModels);
+$("#models-btn").addEventListener("click", async () => {
+  $("#models-plan").textContent = snap ? snap.plan.toUpperCase() : "";
+  $("#models").showModal();
+  try {
+    models = await (await fetch("/api/models")).json();
+    renderModels();
+  } catch {
+    $("#models-count").textContent = "Could not load models. Check that the dashboard is still running.";
+  }
+});
+
+// Tooltip for chart columns, on hover and on keyboard focus.
+function tip(el) {
+  const t = $("#tip");
+  t.hidden = !el;
+  if (!el) return;
+  t.textContent = el.dataset.tip;
+  const r = el.getBoundingClientRect();
+  const x = Math.max(8, Math.min(innerWidth - t.offsetWidth - 8, r.left + r.width / 2 - t.offsetWidth / 2));
+  t.style.transform = `translate(${x}px, ${Math.max(8, r.top - t.offsetHeight + 4)}px)`;
+}
+for (const type of ["pointerover", "focusin"]) document.addEventListener(type, (e) => tip(e.target.closest?.("[data-tip]")));
+document.addEventListener("focusout", () => tip(null));
+document.addEventListener("scroll", () => tip(null), { passive: true });
+
+let resized = 0;
+window.addEventListener("resize", () => {
+  cancelAnimationFrame(resized);
+  resized = requestAnimationFrame(render);
+});
+
+// Live data
+const live = new EventSource("/api/events");
+const fresh = (text, stale) => {
+  $("#freshness").textContent = text;
+  $("#freshness").classList.toggle("stale", stale);
+};
+let usageAt = 0, resultsAt = 0;
+async function loadUsage() {
+  if (Date.now() - usageAt < 10e3) return;
+  usageAt = Date.now();
+  try {
+    [hours, network, tracks] = await Promise.all(["usage", "network", "timeline"].map(async (p) => (await fetch("/api/" + p)).json()));
+    addModels();
+    render();
+    if (urlSession() && !open) followURL(); // a subagent is only known now
+    if (Date.now() - resultsAt > 60e3) {
+      resultsAt = Date.now();
+      results = await (await fetch("/api/results")).json();
+      render();
+    }
+  } catch {
+    usageAt = resultsAt = 0; // the next update retries
+  }
+}
+// Search finds a session by any model it used, not only its latest.
+function addModels() {
+  const used = {};
+  for (const h of hours) if (h.model) (used[h.session] ||= new Set()).add(h.model);
+  for (const s of snap.sessions) s.used = [...(used[key(s)] || [])];
+}
+live.addEventListener("snapshot", (e) => {
+  const first = !snap || snap.loading;
+  snap = JSON.parse(e.data);
+  addModels();
+  fresh(snap.loading ? "Reading logs…" : "Live", false);
+  render();
+  if (!snap.loading) loadUsage();
+  if (first) { followURL(); loadLive(); }
+});
+live.onerror = () => fresh("Disconnected, retrying", true);
+setInterval(() => { if (!document.hidden) render(); }, 20e3); // keeps "5m ago" honest

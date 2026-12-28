@@ -8,10 +8,11 @@ import (
 	"testing"
 
 	"agent-observatory/internal/collect"
+	"agent-observatory/internal/stop"
 )
 
 func TestLoopbackOnly(t *testing.T) {
-	srv, err := New(collect.New(t.TempDir(), "goat"))
+	srv, err := New(collect.New(t.TempDir(), "goat"), stop.New(t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +35,7 @@ func TestLoopbackOnly(t *testing.T) {
 }
 
 func TestEveryTabGetsASnapshot(t *testing.T) {
-	srv, err := New(collect.New(t.TempDir(), "goat"))
+	srv, err := New(collect.New(t.TempDir(), "goat"), stop.New(t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +50,33 @@ func TestEveryTabGetsASnapshot(t *testing.T) {
 		line, err := bufio.NewReader(res.Body).ReadString('\n')
 		if err != nil || !strings.HasPrefix(line, "event: snapshot") {
 			t.Errorf("tab %d: %q %v", i, line, err)
+		}
+	}
+}
+
+func TestOnlyTheDashboardCanStop(t *testing.T) {
+	srv, err := New(collect.New(t.TempDir(), "goat"), stop.New(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		method, origin string
+		want           int
+	}{
+		{"POST", "http://127.0.0.1:47831", 409}, // allowed through, but no such session
+		{"POST", "https://evil.example", 403},
+		{"POST", "http://127.0.0.1:3000", 403},
+		{"POST", "null", 403},
+		{"POST", "", 403},
+		{"GET", "http://127.0.0.1:47831", 404},
+	} {
+		r := httptest.NewRequest(c.method, "/api/stop", strings.NewReader(`{"session":"a","pid":1}`))
+		r.Host = "127.0.0.1:47831"
+		r.Header.Set("Origin", c.origin)
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, r)
+		if w.Code != c.want {
+			t.Errorf("%s from %q: got %d, want %d", c.method, c.origin, w.Code, c.want)
 		}
 	}
 }

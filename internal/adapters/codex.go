@@ -27,6 +27,7 @@ func (c Codex) Parse(s *model.Session, line []byte) {
 	case "session_meta":
 		s.ID = p.str("id")
 		setCWD(s, p.str("cwd"))
+		s.Entrypoint = p.str("originator")
 		s.Parent = p.nested("source").nested("subagent").nested("thread_spawn").str("parent_thread_id")
 	case "turn_context":
 		if m := p.str("model"); m != "" {

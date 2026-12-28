@@ -3,6 +3,7 @@ package server
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
@@ -10,26 +11,35 @@ import (
 	"time"
 
 	"agent-observatory/internal/collect"
+	"agent-observatory/internal/stop"
 )
 
 //go:embed all:web
 var webFS embed.FS
 
 type Server struct {
-	col *collect.Collector
-	mux *http.ServeMux
+	col     *collect.Collector
+	stopper *stop.Stopper
+	mux     *http.ServeMux
 }
 
-func New(col *collect.Collector) (*Server, error) {
+func New(col *collect.Collector, stopper *stop.Stopper) (*Server, error) {
 	assets, err := fs.Sub(webFS, "web")
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{col: col, mux: http.NewServeMux()}
+	s := &Server{col: col, stopper: stopper, mux: http.NewServeMux()}
 	s.mux.Handle("/", http.FileServer(http.FS(assets)))
 	s.mux.HandleFunc("/api/snapshot", s.snapshot)
 	s.mux.HandleFunc("/api/session", s.session)
-	s.mux.HandleFunc("/api/day", s.day)
+	s.mux.HandleFunc("/api/usage", s.usage)
+	s.mux.HandleFunc("GET /api/process", s.process)
+	s.mux.HandleFunc("POST /api/stop", s.stop)
+	s.mux.HandleFunc("GET /api/network", s.network)
+	s.mux.HandleFunc("GET /api/timeline", s.timeline)
+	s.mux.HandleFunc("GET /api/results", s.results)
+	s.mux.HandleFunc("GET /api/live", s.live)
+	s.mux.HandleFunc("POST /api/test-alert", s.testAlert)
 	s.mux.HandleFunc("/api/models", s.models)
 	s.mux.HandleFunc("/api/events", s.events)
 	s.mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +61,7 @@ func (s *Server) Handler() http.Handler {
 			http.Error(w, "loopback only", http.StatusForbidden)
 			return
 		}
+		w.Header().Set("X-Frame-Options", "DENY") // no other page can trick you into clicking Stop
 		s.mux.ServeHTTP(w, r)
 	})
 }
@@ -85,15 +96,83 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(found)
 }
 
-func (s *Server) day(w http.ResponseWriter, r *http.Request) {
-	date := r.URL.Query().Get("date")
-	if _, err := time.Parse("2006-01-02", date); err != nil {
-		http.Error(w, "date must be YYYY-MM-DD", http.StatusBadRequest)
+func (s *Server) process(w http.ResponseWriter, r *http.Request) {
+	noStore(w)
+	p, err := s.stopper.Find(r.URL.Query().Get("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(p)
+}
+
+// stop accepts only the dashboard's own page: any website can post to
+// 127.0.0.1, but the browser then sends that site's Origin.
+func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Origin") != "http://"+r.Host {
+		http.Error(w, "only the dashboard can stop a session", http.StatusForbidden)
+		return
+	}
+	var p stop.Process
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&p); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	exited, err := s.stopper.Stop(p)
+	switch {
+	case errors.Is(err, stop.ErrNotRunning), errors.Is(err, stop.ErrChanged), errors.Is(err, stop.ErrBusy):
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	noStore(w)
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(s.col.Day(date))
+	_ = json.NewEncoder(w).Encode(map[string]bool{"exited": exited})
+}
+
+func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
+	noStore(w)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s.col.Usage())
+}
+
+func (s *Server) network(w http.ResponseWriter, r *http.Request) {
+	noStore(w)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s.col.Network())
+}
+
+func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
+	noStore(w)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s.col.Timeline())
+}
+
+func (s *Server) results(w http.ResponseWriter, r *http.Request) {
+	noStore(w)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s.col.Results())
+}
+
+func (s *Server) live(w http.ResponseWriter, r *http.Request) {
+	noStore(w)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s.col.Live())
+}
+
+func (s *Server) testAlert(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.Header.Get("Origin") != "http://"+r.Host:
+		http.Error(w, "only the dashboard can send a test", http.StatusForbidden)
+	case s.col.Notify == nil:
+		http.Error(w, "alerts are turned off", http.StatusConflict)
+	default:
+		s.col.Notify(collect.Alert{Title: "Agent Observatory", Body: "Alerts work. You will see one when an agent needs you."})
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 func (s *Server) models(w http.ResponseWriter, r *http.Request) {

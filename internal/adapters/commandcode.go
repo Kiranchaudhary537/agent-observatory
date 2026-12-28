@@ -47,6 +47,7 @@ func (c CommandCode) Parse(s *model.Session, line []byte) {
 		case "user":
 			switch {
 			case body.toolResult:
+				ended(s, t, body.answers)
 				s.Set(model.StateWorking, model.BasisInferred, "Tool finished, model working")
 			// Command Code logs this billing error as a user message.
 			case strings.TrimSpace(body.text) == noCredits:
@@ -54,7 +55,9 @@ func (c CommandCode) Parse(s *model.Session, line []byte) {
 				s.Push(t, "error", noCredits)
 				s.Set(model.StateFailed, model.BasisExplicit, noCredits)
 			case body.hasText:
+				s.Pending = nil
 				s.Turns++
+				s.Asked = false
 				deriveGoal(s, body.text)
 				s.Push(t, "user", "You sent a message")
 				s.Set(model.StateWorking, model.BasisInferred, "Awaiting model response")
@@ -65,10 +68,10 @@ func (c CommandCode) Parse(s *model.Session, line []byte) {
 				s.RepliedAt = t
 			}
 			if body.tool != "" {
+				started(s, t, body.calls)
 				useTool(s, t, body.tool)
 			} else if body.hasText {
-				s.Push(t, "assistant", "Agent replied")
-				s.Set(model.StateIdle, model.BasisInferred, "Replied, your turn")
+				replied(s, t, body.last)
 			}
 		}
 	}

@@ -44,14 +44,27 @@ type Session struct {
 	CostUSD      float64   `json:"costUsd,omitempty"`
 	Turns        int       `json:"turns,omitempty"`
 	Subagents    int       `json:"subagents,omitempty"`
+	Of           string    `json:"of,omitempty"`   // for a subagent: its session, as harness:id
+	Kind         string    `json:"kind,omitempty"` // for a subagent
+	Stuck        *Stuck    `json:"stuck,omitempty"`
 	Events       []Event   `json:"events,omitempty"`
+	Open         *Open     `json:"open,omitempty"` // sent only for one session
 
 	// Parser bookkeeping, never sent to the browser.
-	Parent      string    `json:"-"`
-	UsageID     string    `json:"-"`
-	UsageCounts [3]int64  `json:"-"`
-	NoCreditsAt time.Time `json:"-"`
-	RepliedAt   time.Time `json:"-"`
+	Parent      string          `json:"-"`
+	Entrypoint  string          `json:"-"`
+	ForkedFrom  string          `json:"-"`
+	Peers       []Peer          `json:"-"` // messages other sessions sent to this one
+	Errors      Errors          `json:"-"`
+	Pending     []Call          `json:"-"` // tools that have not answered yet
+	GitRuns     []GitRun        `json:"-"`
+	PRs         []string        `json:"-"`
+	Edited      map[string]bool `json:"-"` // full paths
+	Asked       bool            `json:"-"` // its last reply ends with a question
+	UsageID     string          `json:"-"`
+	UsageCounts [3]int64        `json:"-"`
+	NoCreditsAt time.Time       `json:"-"`
+	RepliedAt   time.Time       `json:"-"`
 }
 
 func (s *Session) Push(t time.Time, kind, label string) {
@@ -72,11 +85,141 @@ func (s *Session) SetModel(t time.Time, m string) {
 	s.Model = m
 }
 
+// Call is one use of a tool.
+type Call struct {
+	ID      string    `json:"-"`
+	Tool    string    `json:"tool"`
+	What    string    `json:"what,omitempty"`    // the agent's own words, or the file
+	Command string    `json:"command,omitempty"` // for a shell
+	At      time.Time `json:"at"`
+	Agent   string    `json:"agent,omitempty"` // the subagent using it
+}
+
+// GitRun is a command that may have made commits. Git itself says which.
+type GitRun struct {
+	Text     string
+	From, To time.Time
+}
+
+type Commit struct {
+	Hash  string       `json:"hash"`
+	By    string       `json:"by,omitempty"` // the subagent that made it
+	Title string       `json:"title"`
+	Repo  string       `json:"repo"`
+	At    time.Time    `json:"at"`
+	Files []FileChange `json:"files"`
+}
+
+type FileChange struct {
+	Path    string `json:"path"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+}
+
+// Result is what a session and its subagents left behind.
+type Result struct {
+	Commits []Commit `json:"commits"`
+	PRs     []string `json:"prs"`
+	Edited  []string `json:"edited"` // changed in a repository, but in none of Commits
+	Files   int      `json:"files"`  // in Commits
+	Added   int      `json:"added"`
+	Removed int      `json:"removed"`
+}
+
+// Live is what an open session is doing and using this moment.
+type Live struct {
+	Calls  []Call    `json:"calls"`
+	Open   bool      `json:"open"`   // its process is known, so the rest is too
+	CPU    float64   `json:"cpu"`    // percent of one core
+	Memory int64     `json:"memory"` // bytes
+	Procs  []Program `json:"procs"`
+}
+
+type Program struct {
+	Name   string  `json:"name"`
+	CPU    float64 `json:"cpu"`
+	Memory int64   `json:"memory"`
+	For    string  `json:"for"` // as ps writes it: [[days-]hours:]minutes:seconds
+}
+
+// Stuck says why a working session may need a look. It is a hint, not a fact.
+type Stuck struct {
+	Kind  string `json:"kind"` // quiet | repeat
+	Count int    `json:"count,omitempty"`
+}
+
+// Errors counts tool errors that keep coming back since your last message.
+type Errors struct {
+	Times map[string]int // by text, without its numbers
+	Count int            // of the latest one
+	At    time.Time
+}
+
+// Span is one stretch of a session's time: working, waiting (for your answer),
+// or quiet (mid-task, but nothing was logged for long).
+type Span struct {
+	Kind string `json:"kind"`
+	From int64  `json:"from"` // Unix seconds
+	To   int64  `json:"to"`
+}
+
+// Track is the time of one session, or of one of its subagents.
+type Track struct {
+	Session  string `json:"session"` // harness:id
+	Subagent string `json:"subagent,omitempty"`
+	Spans    []Span `json:"spans"`
+}
+
+type Peer struct {
+	From, Name string // the sender's ID in its own app, and its title then
+	At         time.Time
+}
+
+// Open says how to get back to a session. App is where URL leads.
+type Open struct {
+	App     string `json:"app,omitempty"`
+	URL     string `json:"url,omitempty"`
+	Command string `json:"command,omitempty"` // resumes it in a terminal
+	Note    string `json:"note,omitempty"`
+}
+
+// Subagent is work a session handed to another agent.
+type Subagent struct {
+	ID        string    `json:"id"`
+	Session   string    `json:"session"` // harness:id
+	Task      string    `json:"task"`
+	Type      string    `json:"type,omitempty"`
+	Model     string    `json:"model,omitempty"`
+	State     string    `json:"state"`
+	Started   time.Time `json:"started"`
+	LastEvent time.Time `json:"lastEvent"`
+	Output    int64     `json:"output"`
+}
+
+// Link connects two listed sessions, each as harness:id.
+type Link struct {
+	From  string    `json:"from"`
+	To    string    `json:"to"`
+	Kind  string    `json:"kind"` // fork | started | message
+	Count int       `json:"count"`
+	Last  time.Time `json:"last"`
+}
+
+type Network struct {
+	Subagents []Subagent `json:"subagents"`
+	Links     []Link     `json:"links"`
+}
+
 type QuotaWindow struct {
 	Name string `json:"name"`
 	// nil when the window has reset since the last reading.
 	UsedPercent *float64   `json:"usedPercent,omitempty"`
 	ResetsAt    *time.Time `json:"resetsAt,omitempty"`
+
+	Length     time.Duration `json:"-"`
+	StartsAt   *time.Time    `json:"startsAt,omitempty"`
+	RunsOutAt  *time.Time    `json:"runsOutAt,omitempty"`  // at the average pace so far, if before the reset
+	EndPercent *float64      `json:"endPercent,omitempty"` // otherwise, what will be used by the reset
 }
 
 type Subscription struct {
@@ -106,20 +249,12 @@ type ModelInfo struct {
 	OutputCost *float64 `json:"outputCost,omitempty"`
 }
 
-type Counts struct {
-	Active        int `json:"active"`
-	Attention     int `json:"attention"`
-	FinishedToday int `json:"finishedToday"`
-	QuotaAtRisk   int `json:"quotaAtRisk"`
-}
-
 type Snapshot struct {
 	GeneratedAt   time.Time      `json:"generatedAt"`
 	Loading       bool           `json:"loading"`
 	Plan          string         `json:"plan"`
 	Sessions      []Session      `json:"sessions"`
 	Subscriptions []Subscription `json:"subscriptions"`
-	Counts        Counts         `json:"counts"`
 }
 
 type Usage struct {
@@ -139,26 +274,10 @@ func (u *Usage) Add(o Usage, sign int64) {
 	u.Turns += int(sign) * o.Turns
 }
 
-type DaySession struct {
-	ID      string `json:"id"`
-	Harness string `json:"harness"`
-	Title   string `json:"title"`
-	State   string `json:"state"` // now, not at the end of that day
-	Usage   Usage  `json:"usage"`
-}
-
-type ProjectDay struct {
-	Name        string       `json:"name"`
-	Usage       Usage        `json:"usage"`
-	CostMissing int          `json:"costMissing"`
-	Sessions    []DaySession `json:"sessions"`
-}
-
-type Day struct {
-	Date        string       `json:"date"`
-	Sessions    int          `json:"sessions"`
-	Finished    int          `json:"finished"`
-	Usage       Usage        `json:"usage"`
-	CostMissing int          `json:"costMissing"` // logs with usage but no cost
-	Projects    []ProjectDay `json:"projects"`
+// HourUsage is what one session used in one local hour with one model.
+type HourUsage struct {
+	Session string `json:"session"` // harness:id
+	Hour    string `json:"hour"`    // 2006-01-02T15
+	Model   string `json:"model,omitempty"`
+	Usage
 }

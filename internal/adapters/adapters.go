@@ -3,6 +3,7 @@ package adapters
 import (
 	"encoding/json"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -34,6 +35,17 @@ func isGoalText(s string) bool {
 	return true
 }
 
+// replied records a finished turn. Agents often ask in plain text rather than
+// with the question tool, so a reply that ends with a question is noted.
+func replied(s *model.Session, t time.Time, text string) {
+	s.Push(t, "assistant", "Agent replied")
+	s.Set(model.StateIdle, model.BasisInferred, "Replied, your turn")
+	if strings.HasSuffix(strings.TrimRight(text, " \n\t*_`)\""), "?") {
+		s.Asked = true
+		s.Activity = "Asked you a question, your turn"
+	}
+}
+
 func deriveGoal(s *model.Session, text string) {
 	if s.Title == "" && isGoalText(text) {
 		s.Title = clampGoal(text)
@@ -42,10 +54,29 @@ func deriveGoal(s *model.Session, text string) {
 }
 
 func setCWD(s *model.Session, cwd string) {
-	if cwd != "" {
+	if cwd != "" && cwd != s.CWD {
 		s.CWD = cwd
-		s.Project = filepath.Base(cwd)
+		s.Project = filepath.Base(repoRoot(cwd))
 	}
+}
+
+// repoRoot returns the Git repository dir is in, or dir itself. Agents move
+// between subfolders, and those are not separate projects.
+func repoRoot(dir string) string {
+	if root := RepoRoot(dir); root != "" {
+		return root
+	}
+	return dir
+}
+
+// RepoRoot returns "" outside a repository.
+func RepoRoot(dir string) string {
+	for d := dir; d != filepath.Dir(d); d = filepath.Dir(d) {
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			return d
+		}
+	}
+	return ""
 }
 
 // seen records t as the session's latest activity.
@@ -109,8 +140,18 @@ func (r rawLine) nested(key string) rawLine {
 type content struct {
 	tool       string
 	text       string // first block that reads like something a person typed
+	last       string // last block
 	hasText    bool
 	toolResult bool
+	errors     []string // from failed tools
+	calls      []model.Call
+	answers    []answer
+}
+
+type answer struct {
+	id   string
+	text string
+	bad  bool
 }
 
 // contentOf summarizes a message body, which is either a string or a block list.
@@ -118,23 +159,33 @@ func contentOf(r rawLine) content {
 	var c content
 	var s string
 	if json.Unmarshal(r["content"], &s) == nil {
-		c.text, c.hasText = s, s != ""
+		c.text, c.last, c.hasText = s, s, s != ""
 		return c
 	}
 	var blocks []struct {
-		Type string `json:"type"`
-		Name string `json:"name"`
-		Text string `json:"text"`
+		Type  string          `json:"type"`
+		Name  string          `json:"name"`
+		Text  string          `json:"text"`
+		Bad   bool            `json:"is_error"`
+		Body  json.RawMessage `json:"content"`
+		ID    string          `json:"id"`
+		Of    string          `json:"tool_use_id"`
+		Input json.RawMessage `json:"input"`
 	}
 	_ = json.Unmarshal(r["content"], &blocks)
 	for _, b := range blocks {
 		switch b.Type {
 		case "tool_use":
 			c.tool = b.Name
+			c.calls = append(c.calls, callOf(b.ID, b.Name, b.Input))
 		case "tool_result":
 			c.toolResult = true
+			c.answers = append(c.answers, answer{b.Of, string(b.Body), b.Bad})
+			if b.Bad {
+				c.errors = append(c.errors, string(b.Body))
+			}
 		case "text", "input_text":
-			c.hasText = true
+			c.hasText, c.last = true, b.Text
 			if !isGoalText(c.text) {
 				c.text = b.Text
 			}
@@ -148,6 +199,27 @@ var asksUser = map[string]bool{
 	"AskUserQuestion": true, "ExitPlanMode": true,
 	"ask_user_question": true, "exit_plan_mode": true,
 	"request_user_input": true,
+}
+
+// toolErrors notes each error's text without its numbers, because line numbers
+// and timings change between tries at the same thing.
+func toolErrors(s *model.Session, t time.Time, errors []string) {
+	for _, text := range errors {
+		if strings.Contains(text, "The user doesn't want to") { // you declined
+			continue
+		}
+		text = strings.Map(func(r rune) rune {
+			if r >= '0' && r <= '9' {
+				return -1
+			}
+			return r
+		}, text[:min(len(text), 300)])
+		if s.Errors.Times == nil {
+			s.Errors.Times = map[string]int{}
+		}
+		s.Errors.Times[text]++
+		s.Errors.Count, s.Errors.At = s.Errors.Times[text], t
+	}
 }
 
 func useTool(s *model.Session, t time.Time, name string) {

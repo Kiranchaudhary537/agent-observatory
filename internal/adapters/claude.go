@@ -1,7 +1,6 @@
 package adapters
 
 import (
-	"io/fs"
 	"strings"
 
 	"agent-observatory/internal/model"
@@ -12,14 +11,24 @@ type Claude struct{ Root string }
 func (c Claude) Name() string { return "claude-code" }
 
 func (c Claude) Files() []string {
-	return jsonlFiles(c.Root, func(_ string, d fs.DirEntry) bool {
-		return d.IsDir() && d.Name() == "subagents"
-	})
+	return jsonlFiles(c.Root, nil)
 }
 
 func (c Claude) Parse(s *model.Session, line []byte) {
 	r := decodeLine(line)
 	t := r.time("timestamp")
+	if strings.HasPrefix(s.ID, "agent-") && r.bool("isSidechain") {
+		s.Parent = r.str("sessionId") // a subagent's own log
+	}
+	// A fork starts with a copy of the original's log. That work belongs to the original.
+	if r["forkedFrom"] != nil {
+		s.ForkedFrom = r.nested("forkedFrom").str("sessionId")
+		setCWD(s, r.str("cwd"))
+		if r.str("type") == "user" && !r.bool("isMeta") {
+			deriveGoal(s, contentOf(r.nested("message")).text)
+		}
+		return
+	}
 	switch r.str("type") {
 	case "ai-title":
 		if title := r.str("aiTitle"); title != "" {
@@ -30,19 +39,35 @@ func (c Claude) Parse(s *model.Session, line []byte) {
 	case "user":
 		setCWD(s, r.str("cwd"))
 		s.GitBranch = r.str("gitBranch")
+		s.Entrypoint = r.str("entrypoint")
 		seen(s, t)
 		body := contentOf(r.nested("message"))
+		from := r.nested("origin")
+		if from.str("kind") == "peer" && from.str("senderTaskId") == "" { // a subagent's report names its task
+			s.Peers = append(s.Peers, model.Peer{From: from.str("from"), Name: from.str("name"), At: t})
+			s.Push(t, "user", "Another session sent a message")
+		}
 		switch {
 		case r.bool("isMeta"):
 		case strings.HasPrefix(body.text, "[Request interrupted"):
+			s.Pending = nil
 			s.Push(t, "user", "You interrupted")
 			s.Set(model.StateIdle, model.BasisExplicit, "Interrupted, your turn")
 		case body.toolResult:
+			toolErrors(s, t, body.errors)
+			ended(s, t, body.answers, shellEdits(r)...)
 			s.Set(model.StateWorking, model.BasisInferred, "Tool finished, model working")
 		// Local slash commands and their output never reach the model.
 		case strings.HasPrefix(body.text, "<command-") || strings.HasPrefix(body.text, "<local-command"):
 		case body.hasText:
+			s.Asked = false
+			if kind := from.str("kind"); kind != "" && kind != "human" { // not typed by you
+				s.Set(model.StateWorking, model.BasisInferred, "Awaiting model response")
+				break
+			}
+			s.Pending = nil
 			s.Turns++
+			s.Errors = model.Errors{}
 			deriveGoal(s, body.text)
 			s.Push(t, "user", "You sent a message")
 			s.Set(model.StateWorking, model.BasisInferred, "Awaiting model response")
@@ -66,10 +91,10 @@ func (c Claude) Parse(s *model.Session, line []byte) {
 		body := contentOf(msg)
 		switch {
 		case body.tool != "":
+			started(s, t, body.calls)
 			useTool(s, t, body.tool)
 		case body.hasText && msg.str("stop_reason") != "tool_use":
-			s.Push(t, "assistant", "Agent replied")
-			s.Set(model.StateIdle, model.BasisInferred, "Replied, your turn")
+			replied(s, t, body.last)
 		default:
 			s.Set(model.StateWorking, model.BasisInferred, "Thinking")
 		}

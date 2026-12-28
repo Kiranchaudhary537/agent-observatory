@@ -96,13 +96,13 @@ func readClaudeQuota(path string) (reading, bool) {
 		return reading{}, false
 	}
 	r := reading{at: time.UnixMilli(cfg.Cache.FetchedAtMs)}
-	add := func(name string, w *window) {
+	add := func(name string, length time.Duration, w *window) {
 		if w != nil && w.Used != nil {
-			r.windows = append(r.windows, model.QuotaWindow{Name: name, UsedPercent: w.Used, ResetsAt: &w.ResetsAt})
+			r.windows = append(r.windows, model.QuotaWindow{Name: name, UsedPercent: w.Used, ResetsAt: &w.ResetsAt, Length: length})
 		}
 	}
-	add("5 hours", cfg.Cache.Utilization.FiveHour)
-	add("7 days", cfg.Cache.Utilization.SevenDay)
+	add("5 hours", 5*time.Hour, cfg.Cache.Utilization.FiveHour)
+	add("7 days", 7*24*time.Hour, cfg.Cache.Utilization.SevenDay)
 	return r, len(r.windows) > 0
 }
 
@@ -151,7 +151,7 @@ func readCodexQuota(path string) (reading, bool) {
 		for _, w := range []*window{e.Payload.Limits.Primary, e.Payload.Limits.Secondary} {
 			if w != nil {
 				reset := time.Unix(w.ResetsAt, 0)
-				ws = append(ws, model.QuotaWindow{Name: windowName(w.Minutes), UsedPercent: &w.Used, ResetsAt: &reset})
+				ws = append(ws, model.QuotaWindow{Name: windowName(w.Minutes), UsedPercent: &w.Used, ResetsAt: &reset, Length: time.Duration(w.Minutes) * time.Minute})
 			}
 		}
 		if len(ws) > 0 {
@@ -225,11 +225,34 @@ func (c *Collector) subscriptions(sessions []model.Session, now time.Time) []mod
 				w.UsedPercent = nil
 			} else if *w.UsedPercent >= 100 {
 				sub.State, sub.Detail = "blocked", "Limit reached"
+			} else {
+				forecast(&w, r.at)
 			}
 			sub.Windows = append(sub.Windows, w)
 		}
 	}
 	return subs
+}
+
+// forecast extends the average pace from the start of the window to the reading.
+// Early or tiny readings say too little, so they get no forecast.
+func forecast(w *model.QuotaWindow, readAt time.Time) {
+	if w.Length <= 0 {
+		return
+	}
+	start := w.ResetsAt.Add(-w.Length)
+	w.StartsAt = &start
+	elapsed, used := readAt.Sub(start), *w.UsedPercent
+	if elapsed < w.Length/20 || used < 5 {
+		return
+	}
+	end := used * float64(w.Length) / float64(elapsed)
+	if end <= 100 {
+		w.EndPercent = &end
+		return
+	}
+	out := start.Add(time.Duration(float64(elapsed) * 100 / used))
+	w.RunsOutAt = &out
 }
 
 func later(a, b time.Time) time.Time {

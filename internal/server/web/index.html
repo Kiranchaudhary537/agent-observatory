@@ -3,74 +3,158 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="What your coding agents are doing on this computer, and what they have used.">
 <title>Agent Observatory</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cellipse cx='8' cy='8' rx='7' ry='3.5' fill='none' stroke='%233dd6c6' stroke-width='1.5'/%3E%3Ccircle cx='8' cy='11.5' r='2.5' fill='%233dd6c6'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 14V9h3v5M6.5 14V3h3v11M11 14V7h3v7' fill='%2399e2f7'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header class="topbar">
   <h1>Agent Observatory</h1>
-  <input id="search" type="search" placeholder="Search goals, projects, models (press /)" aria-label="Search sessions" autocomplete="off">
-  <div class="chips" id="harness-chips" role="group" aria-label="Harness">
-    <button class="chip" data-value="all" aria-pressed="true">All</button>
-    <button class="chip" data-value="command-code" aria-pressed="false">Command Code</button>
-    <button class="chip" data-value="claude-code" aria-pressed="false">Claude Code</button>
-    <button class="chip" data-value="codex" aria-pressed="false">Codex</button>
-  </div>
+  <nav class="seg" id="view-tabs" aria-label="View">
+    <button data-value="overview" aria-pressed="true">Overview</button>
+    <button data-value="board" aria-pressed="false">Board</button>
+    <button data-value="timeline" aria-pressed="false">Timeline</button>
+    <button data-value="connections" aria-pressed="false">Connections</button>
+    <button data-value="table" aria-pressed="false">Table</button>
+  </nav>
   <span id="freshness" role="status">Connecting…</span>
   <button id="day-btn" class="btn">Daily summary</button>
   <button id="models-btn" class="btn">Models</button>
 </header>
 
-<div class="summary" role="group" aria-label="Filter by status">
-  <button class="stat" data-stat="active" aria-pressed="false"><b id="n-active">0</b> active</button>
-  <button class="stat" data-stat="attention" aria-pressed="false"><b id="n-attention">0</b> need you</button>
-  <button class="stat" data-stat="finished" aria-pressed="false"><b id="n-finished">0</b> finished today</button>
-  <button class="stat" data-stat="quota"><b id="n-quota">0</b> at their limit</button>
+<div class="filters">
+  <div class="seg" id="range-chips" role="group" aria-label="Time range">
+    <button data-value="1" aria-pressed="false">24 hours</button>
+    <button data-value="7" aria-pressed="true">7 days</button>
+    <button data-value="14" aria-pressed="false">14 days</button>
+  </div>
+  <div class="seg" id="harness-chips" role="group" aria-label="Tool">
+    <button data-value="all" aria-pressed="true">All tools</button>
+    <button data-value="claude-code" aria-pressed="false"><i class="key" data-harness="claude-code"></i>Claude Code</button>
+    <button data-value="command-code" aria-pressed="false"><i class="key" data-harness="command-code"></i>Command Code</button>
+    <button data-value="codex" aria-pressed="false"><i class="key" data-harness="codex"></i>Codex</button>
+  </div>
+  <details id="projects-menu" class="menu">
+    <summary class="btn" id="projects-label">All projects</summary>
+    <div class="menu-body" id="projects-list" role="group" aria-label="Projects to show"></div>
+  </details>
+  <input id="search" type="search" placeholder="Search, or press /" aria-label="Search goals, projects, branches, models and statuses" autocomplete="off">
+  <button id="clear" class="btn" hidden>Clear filters</button>
 </div>
 
-<div class="layout">
-  <main>
-    <section id="now" aria-labelledby="now-h">
-      <h2 id="now-h">Now</h2>
-      <div id="now-list" class="deck"></div>
+<main>
+  <section class="readouts" aria-label="Summary">
+    <button class="readout" data-stat="attention" aria-pressed="false"><b id="n-attention">0</b><span>need you</span></button>
+    <button class="readout" data-stat="active" aria-pressed="false"><b id="n-active">0</b><span>working now</span></button>
+    <button class="readout" data-stat="finished" aria-pressed="false"><b id="n-finished">0</b><span>finished</span></button>
+    <div class="readout"><b id="n-tokens">0</b><span>tokens written</span></div>
+    <div class="readout"><b id="n-cost">$0</b><span id="n-cost-label">estimated cost</span></div>
+    <div class="readout"><b id="n-quota">0</b><span>plans near or at limit</span></div>
+  </section>
+
+  <div id="view-overview" class="overview">
+    <div class="side">
+    <section class="panel now" aria-labelledby="now-h">
+      <div class="panel-head">
+        <h2 id="now-h">Right now</h2>
+        <div class="tools"><button class="btn" id="test-alert">Test alert</button></div>
+      </div>
+      <p id="alert-result" class="note" role="status"></p>
+      <div id="now-list"></div>
       <p id="now-empty" class="empty" hidden></p>
+      <p id="now-use" class="note"></p>
     </section>
-    <section id="recent" aria-labelledby="recent-h">
-      <div class="section-row">
-        <h2 id="recent-h">Recent</h2>
-        <div class="chips" id="range-chips" role="group" aria-label="Time range">
-          <button class="chip" data-value="1" aria-pressed="true">24 hours</button>
-          <button class="chip" data-value="7" aria-pressed="false">7 days</button>
-          <button class="chip" data-value="14" aria-pressed="false">14 days</button>
+    <section class="panel limits" aria-labelledby="subs-h">
+      <h2 id="subs-h">Plan limits</h2>
+      <div id="subs"></div>
+    </section>
+    </div>
+
+    <section class="panel terrain" aria-labelledby="terrain-h">
+      <div class="panel-head">
+        <h2 id="terrain-h">When your agents work</h2>
+        <div class="tools">
+          <button class="btn icon" id="turn-left" aria-label="Turn left"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3 2 6l3 3M2 6h7a4 4 0 0 1 0 8H7"/></svg></button>
+          <button class="btn icon" id="turn-right" aria-label="Turn right"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m11 3 3 3-3 3M14 6H7a4 4 0 0 0 0 8h2"/></svg></button>
+          <button class="btn" id="flat" aria-pressed="false">Flatten</button>
         </div>
       </div>
-      <table id="recent-table">
-        <thead><tr><th>Status</th><th>Goal</th><th class="col-harness">Harness</th><th class="col-project">Project</th><th>Last activity</th></tr></thead>
-        <tbody id="recent-body"></tbody>
-      </table>
-      <p id="recent-empty" class="empty" hidden></p>
-    </section>
-  </main>
-
-  <aside>
-    <!-- Repeats the session lists as a picture, so assistive tech skips it. -->
-    <div class="sky" id="sky" aria-hidden="true">
-      <div class="disc" id="disc">
-        <i class="ring" style="--r:34%"></i><i class="ring" style="--r:62%"></i><i class="ring" style="--r:90%"></i>
-        <span class="hour" style="--x:50%;--y:103%">now</span>
-        <span class="hour" style="--x:-3%;--y:50%">6h ago</span>
-        <span class="hour" style="--x:50%;--y:-4%">12h</span>
-        <span class="hour" style="--x:103%;--y:50%">18h</span>
-        <div id="dots"></div>
+      <p id="terrain-readout" class="lead" aria-live="polite"></p>
+      <div class="stage">
+        <canvas id="terrain" tabindex="0" role="application" aria-label="Tokens written per hour over 14 days. Arrow keys move between hours, Shift with left or right turns the view, Enter opens the day. The Daily summary has the same numbers as text."></canvas>
+        <div id="beacon" hidden><i></i><span></span></div>
       </div>
-      <p>Last 24 hours. Inner ring Command Code, middle Claude Code, outer Codex.</p>
+      <div class="scale"><span>0</span><i></i><span id="terrain-max"></span><span class="dim">tokens written in one hour</span></div>
+    </section>
+
+    <section class="panel trend" aria-labelledby="trend-h">
+      <div class="panel-head">
+        <h2 id="trend-h">Usage over time</h2>
+        <div class="seg" id="metric" role="group" aria-label="Measure">
+          <button data-value="output" aria-pressed="true">Tokens written</button>
+          <button data-value="costUsd" aria-pressed="false">Estimated cost</button>
+        </div>
+      </div>
+      <div id="trend"></div>
+      <p class="legend" id="legend"></p>
+    </section>
+
+
+    <section class="panel projects" aria-labelledby="projects-h">
+      <h2 id="projects-h">Projects</h2>
+      <div id="projects" class="bars"></div>
+    </section>
+    <section class="panel used" aria-labelledby="used-h">
+      <h2 id="used-h">Models used</h2>
+      <div id="used" class="bars"></div>
+    </section>
+  </div>
+
+  <div id="view-board" class="board" hidden></div>
+
+  <section id="view-timeline" class="timeline panel" aria-labelledby="time-h" hidden>
+    <div class="panel-head">
+      <h2 id="time-h"></h2>
+      <div class="tools">
+        <button class="btn" id="time-prev">Previous day</button>
+        <button class="btn" id="time-next">Next day</button>
+        <button class="btn" id="time-all">Whole period</button>
+      </div>
     </div>
-    <h2 id="subs-h" tabindex="-1">Subscriptions</h2>
-    <div id="subs"></div>
-  </aside>
-</div>
+    <p class="lead" id="time-sum"></p>
+    <p class="legend">
+      <span><i class="chip" data-kind="working"></i>Working</span>
+      <span><i class="chip" data-kind="waiting"></i>Waiting for your answer</span>
+      <span><i class="chip" data-kind="quiet"></i>No output for over 15 minutes</span>
+      <span><i class="chip" data-kind="helper"></i>Subagents</span>
+    </p>
+    <div class="lanes" id="lanes"></div>
+    <p class="empty" id="time-empty" hidden>No agent worked in this time.</p>
+  </section>
+
+  <div id="view-connections" class="connections" hidden>
+    <p class="note" id="net-summary"></p>
+    <p class="legend" id="net-legend">
+      <span><svg viewBox="0 0 32 8" aria-hidden="true"><path class="edge" data-kind="subagent" d="M0 4h32"/></svg>Handed work to a subagent</span>
+      <span><svg viewBox="0 0 32 8" aria-hidden="true"><path class="edge" data-kind="fork" d="M0 4h32"/></svg>Forked</span>
+      <span><svg viewBox="0 0 32 8" aria-hidden="true"><path class="edge" data-kind="started" d="M0 4h32"/></svg>Started a session</span>
+      <span><svg viewBox="0 0 32 8" aria-hidden="true"><path class="edge" data-kind="message" d="M0 4h32"/></svg>Sent messages, with the count</span>
+    </p>
+    <div id="nets"></div>
+  </div>
+
+  <div id="view-table" class="table-wrap" hidden>
+    <table id="sessions">
+      <thead><tr id="sort"></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <p id="none" class="empty" hidden></p>
+</main>
+
+<div id="tip" role="tooltip" hidden></div>
 
 <dialog id="inspector" class="drawer" aria-labelledby="insp-title">
   <div class="drawer-head">
@@ -79,9 +163,30 @@
   </div>
   <h2 id="insp-title"></h2>
   <p id="insp-note" class="note"></p>
+  <div class="tools actions">
+    <a id="open-link" class="btn go" hidden></a>
+    <button id="copy-cmd" class="btn" hidden>Copy resume command</button>
+    <button id="parent-btn" class="btn" hidden>Open its session</button>
+    <button id="hide-btn" class="btn">Hide this project</button>
+    <button id="stop-btn" class="btn danger" hidden>Stop session</button>
+  </div>
+  <p id="open-note" class="note"></p>
+  <p id="stop-result" role="status"></p>
+  <section id="insp-live" aria-labelledby="live-h" hidden><h3 id="live-h">Running now</h3><div></div></section>
+  <section id="insp-result" aria-labelledby="result-h" hidden><h3 id="result-h">Results</h3><div></div></section>
   <dl id="insp-facts"></dl>
   <h3>Activity</h3>
   <ol id="insp-events"></ol>
+</dialog>
+
+<dialog id="stop" class="confirm" aria-labelledby="stop-h" aria-describedby="stop-where stop-note">
+  <h2 id="stop-h"></h2>
+  <p id="stop-where"></p>
+  <p id="stop-note" class="note">This ends the whole session. Unfinished work may be left half done. The saved chat is kept.</p>
+  <div class="confirm-actions">
+    <button class="btn" data-close autofocus>Keep running</button>
+    <button id="stop-yes" class="btn danger">Stop session</button>
+  </div>
 </dialog>
 
 <dialog id="day" class="drawer" aria-labelledby="day-h">
@@ -89,11 +194,11 @@
     <h2 id="day-h" aria-live="polite"></h2>
     <button class="btn" data-close>Close</button>
   </div>
-  <div class="day-nav">
+  <div class="tools">
     <button id="day-prev" class="btn">Previous day</button>
     <button id="day-next" class="btn">Next day</button>
   </div>
-  <p id="day-total"></p>
+  <p id="day-total" class="lead"></p>
   <p id="day-note" class="note"></p>
   <div id="day-projects"></div>
 </dialog>
@@ -112,6 +217,6 @@
   </table>
 </dialog>
 
-<script src="app.js" defer></script>
+<script type="module" src="app.js"></script>
 </body>
 </html>

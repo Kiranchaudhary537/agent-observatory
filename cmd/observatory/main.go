@@ -12,6 +12,7 @@ import (
 
 	"agent-observatory/internal/collect"
 	"agent-observatory/internal/server"
+	"agent-observatory/internal/stop"
 )
 
 func main() {
@@ -33,7 +34,7 @@ func main() {
 	if *alert {
 		col.Notify = notify
 	}
-	srv, err := server.New(col)
+	srv, err := server.New(col, stop.New(home))
 	if err != nil {
 		fatal(err)
 	}
@@ -42,11 +43,11 @@ func main() {
 		fatal(err)
 	}
 
-	stop := make(chan struct{})
-	go col.Run(stop)
+	done := make(chan struct{})
+	go col.Run(done)
 
 	url := "http://" + *addr
-	fmt.Printf("Agent Observatory\n  %s\n  read-only · loopback only · Ctrl+C to stop\n", url)
+	fmt.Printf("Agent Observatory\n  %s\n  loopback only · Ctrl+C to stop\n", url)
 	if *open {
 		go openBrowser(url)
 	}
@@ -56,7 +57,7 @@ func main() {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-sig
-		close(stop)
+		close(done)
 		_ = httpSrv.Close()
 	}()
 	if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
