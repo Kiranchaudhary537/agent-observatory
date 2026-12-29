@@ -114,7 +114,7 @@ func wipes(cwd, rm string) bool {
 // outside reports whether path is in neither the project nor a place for temporary or agent files.
 func outside(cwd, path string) bool {
 	path = filepath.Clean(path)
-	if repo := mainRepo(cwd); repo != "" && repo == mainRepo(filepath.Dir(path)) {
+	if repo := MainRepo(cwd); repo != "" && repo == MainRepo(filepath.Dir(path)) {
 		return false // another worktree of the same repository
 	}
 	for _, dir := range []string{repoRoot(cwd), "/tmp", "/private/tmp", "/var/folders", "/private/var/folders", "/dev/null"} {
@@ -125,8 +125,8 @@ func outside(cwd, path string) bool {
 	return !strings.Contains(path, "/.claude/") && !strings.Contains(path, "/.codex/") && !strings.Contains(path, "/.commandcode/")
 }
 
-// mainRepo returns the repository dir belongs to, also when dir is in one of its worktrees.
-func mainRepo(dir string) string {
+// MainRepo returns the repository dir belongs to, also when dir is in one of its worktrees.
+func MainRepo(dir string) string {
 	root := RepoRoot(dir)
 	if root == "" {
 		return ""

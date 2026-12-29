@@ -52,28 +52,33 @@ type Session struct {
 	Open         *Open     `json:"open,omitempty"` // sent only for one session
 
 	// Parser bookkeeping, never sent to the browser.
-	Parent      string          `json:"-"`
-	Entrypoint  string          `json:"-"`
-	ForkedFrom  string          `json:"-"`
-	Peers       []Peer          `json:"-"` // messages other sessions sent to this one
-	Errors      Errors          `json:"-"`
-	Pending     []Call          `json:"-"` // tools that have not answered yet
-	GitRuns     []GitRun        `json:"-"`
-	PRs         []string        `json:"-"`
-	Edited      map[string]bool `json:"-"` // full paths
-	Asked       bool            `json:"-"` // its last reply ends with a question
-	UsageID     string          `json:"-"`
-	UsageCounts [3]int64        `json:"-"`
-	UsageWeight float64         `json:"-"`
-	NoCreditsAt time.Time       `json:"-"`
-	RepliedAt   time.Time       `json:"-"`
-	Weight      float64         `json:"-"` // of its tokens, by what each kind costs
-	Prompt      string          `json:"-"` // your latest message, shortened
-	MidTurn     int             `json:"-"` // of Turns, those sent while it was working
-	Steps       int             `json:"-"` // tools used
-	Queued      int             `json:"-"` // messages waiting for it to finish
-	Risks       []Risk          `json:"-"`
-	Background  []Background    `json:"-"`
+	Parent        string          `json:"-"`
+	Entrypoint    string          `json:"-"`
+	ForkedFrom    string          `json:"-"`
+	ClaudeProject *ClaudeProject  `json:"claudeProject,omitempty"`
+	Peers         []Peer          `json:"-"` // messages other sessions sent to this one
+	Errors        Errors          `json:"-"`
+	Pending       []Call          `json:"-"` // tools that have not answered yet
+	GitRuns       []GitRun        `json:"-"`
+	PRs           []string        `json:"-"`
+	Edited        map[string]bool `json:"-"` // full paths
+	Visited       map[string]bool `json:"-"` // folders it was in
+	Root          string          `json:"-"` // folder of its project
+	InRepo        bool            `json:"-"` // Root is a Git repository
+	Folder        string          `json:"-"` // where Claude Code can resume it
+	Asked         bool            `json:"-"` // its last reply ends with a question
+	UsageID       string          `json:"-"`
+	UsageCounts   [3]int64        `json:"-"`
+	UsageWeight   float64         `json:"-"`
+	NoCreditsAt   time.Time       `json:"-"`
+	RepliedAt     time.Time       `json:"-"`
+	Weight        float64         `json:"-"` // of its tokens, by what each kind costs
+	Prompt        string          `json:"-"` // your latest message, shortened
+	MidTurn       int             `json:"-"` // of Turns, those sent while it was working
+	Steps         int             `json:"-"` // tools used
+	Queued        int             `json:"-"` // messages waiting for it to finish
+	Risks         []Risk          `json:"-"`
+	Background    []Background    `json:"-"`
 }
 
 // Message is one entry of a conversation.
@@ -134,6 +139,7 @@ type Background struct {
 type Leftover struct {
 	PID     int    `json:"pid"`
 	Command string `json:"command"`
+	Project string `json:"project"`
 	Folder  string `json:"folder"`
 	Ports   []int  `json:"ports"`
 	Orphan  bool   `json:"orphan"`
@@ -300,6 +306,30 @@ type Subagent struct {
 	Output    int64     `json:"output"`
 }
 
+// Project is one folder that agents worked in, with its worktrees.
+type Project struct {
+	Name   string   `json:"name"`
+	Paths  []string `json:"paths"` // more than one when folders share a name
+	Repo   bool     `json:"repo"`
+	Gone   bool     `json:"gone,omitempty"`
+	Parts  []Part   `json:"parts"`
+	Visits []Visit  `json:"visits"` // by sessions of other projects
+}
+
+// Part is a package inside a project, or one of its folders if it has no packages.
+type Part struct {
+	Path    string  `json:"path"` // "" is the rest of the project
+	Package bool    `json:"package,omitempty"`
+	Visits  []Visit `json:"visits"`
+}
+
+// Visit is one agent's work in a place. No files means it only went there.
+type Visit struct {
+	Session  string `json:"session"` // harness:id
+	Subagent string `json:"subagent,omitempty"`
+	Files    int    `json:"files"`
+}
+
 // Link connects two listed sessions, each as harness:id.
 type Link struct {
 	From  string    `json:"from"`
@@ -386,4 +416,11 @@ type HourUsage struct {
 	Hour    string `json:"hour"`    // 2006-01-02T15
 	Model   string `json:"model,omitempty"`
 	Usage
+}
+
+// ClaudeProject is the project in the Claude app that started a session.
+type ClaudeProject struct {
+	ID     string `json:"id"`
+	Name   string `json:"name,omitempty"`
+	Thread string `json:"thread,omitempty"`
 }

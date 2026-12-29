@@ -90,7 +90,11 @@ func messagesIn(raw json.RawMessage, textKind, from string) []model.Message {
 		switch b.Type {
 		case "text", "input_text", "output_text":
 			if strings.TrimSpace(b.Text) != "" {
-				out = append(out, say(textKind, from, b.Text))
+				from := from
+				if isRelay(b.Text) {
+					from = "Task from the Claude project"
+				}
+				out = append(out, say(textKind, from, unwrap(b.Text)))
 			}
 		case "thinking":
 			if strings.TrimSpace(b.Thinking) != "" {

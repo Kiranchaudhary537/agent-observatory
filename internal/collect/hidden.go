@@ -167,7 +167,7 @@ func leftovers(tree psTree, repos map[string]bool, trees []model.Worktree) []mod
 		}
 		l := found[top]
 		if l == nil {
-			l = &model.Leftover{PID: top, Folder: folder[0], Orphan: alone, Ports: []int{}}
+			l = &model.Leftover{PID: top, Folder: folder[0], Project: filepath.Base(adapters.ProjectRoot(folder[0])), Orphan: alone, Ports: []int{}}
 			l.Program = tree.total(top)
 			l.Command = adapters.Shown(model.Call{Command: strings.TrimSpace(run("/bin/ps", "-o", "command=", "-p", strconv.Itoa(top)))}).Command
 			found[top] = l

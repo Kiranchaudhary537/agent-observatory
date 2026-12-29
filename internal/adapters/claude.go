@@ -26,6 +26,7 @@ func (c Claude) Parse(s *model.Session, line []byte) {
 	if r["forkedFrom"] != nil {
 		s.ForkedFrom = r.nested("forkedFrom").str("sessionId")
 		setCWD(s, r.str("cwd"))
+		s.Visited = nil // the original went there, not this one
 		if r.str("type") == "user" && !r.bool("isMeta") {
 			deriveGoal(s, contentOf(r.nested("message")).text)
 		}
@@ -45,6 +46,7 @@ func (c Claude) Parse(s *model.Session, line []byte) {
 		seen(s, t)
 		body := contentOf(r.nested("message"))
 		backgroundEnded(s, body.text)
+		noteProject(s, body.text)
 		from := r.nested("origin")
 		if from.str("kind") == "peer" && from.str("senderTaskId") == "" { // a subagent's report names its task
 			s.Peers = append(s.Peers, model.Peer{From: from.str("from"), Name: from.str("name"), At: t})
@@ -74,7 +76,7 @@ func (c Claude) Parse(s *model.Session, line []byte) {
 			s.Pending = nil
 			s.Turns++
 			s.Errors = model.Errors{}
-			deriveGoal(s, body.text)
+			deriveGoal(s, unwrap(body.text))
 			s.Push(t, "user", "You sent a message")
 			s.Set(model.StateWorking, model.BasisInferred, "Awaiting model response")
 		}
@@ -106,7 +108,12 @@ func (c Claude) Parse(s *model.Session, line []byte) {
 		}
 	case "attachment":
 		a := r.nested("attachment")
-		if a.str("type") != "queued_command" {
+		switch a.str("type") {
+		case "queued_command":
+		case "prompt_snapshot":
+			noteProjectName(s, a["systemPrompt"])
+			return
+		default:
 			return
 		}
 		body := contentOf(rawLine{"content": a["prompt"]})
@@ -115,7 +122,7 @@ func (c Claude) Parse(s *model.Session, line []byte) {
 		if a.nested("origin").str("kind") == "human" && body.hasText {
 			s.Turns++
 			s.MidTurn++
-			deriveGoal(s, body.text)
+			deriveGoal(s, unwrap(body.text))
 			s.Push(t, "user", "You sent a message while it was working")
 		}
 	case "queue-operation":

@@ -72,6 +72,7 @@ type Collector struct {
 	needing     map[string]string // sessions already alerted, by state
 	risky       map[string]int    // severe actions already alerted, by log
 	hidden      hiddenCache
+	packages    packageCache
 }
 
 func New(home, plan string) *Collector {
@@ -218,8 +219,11 @@ func (fs *fileState) read(info os.FileInfo) {
 		start := fs.offset
 		fs.offset += int64(len(line))
 		before, midTurn, steps := usageOf(&fs.session), fs.session.MidTurn, fs.session.Steps
-		state, since := fs.session.State, fs.session.LastEvent
+		state, since, wasIn := fs.session.State, fs.session.LastEvent, fs.session.CWD
 		fs.adapter.Parse(&fs.session, line)
+		if cwd := fs.session.CWD; cwd != "" && cwd != wasIn && logFolder(cwd) == filepath.Base(filepath.Dir(fs.path)) {
+			fs.session.Folder = cwd
+		}
 		fs.addSpan(state, since, fs.session.Turns > before.Turns && fs.session.MidTurn == midTurn)
 		fs.addUsage(before)
 		fs.addPrompt(before, steps, start)
@@ -229,6 +233,25 @@ func (fs *fileState) read(info os.FileInfo) {
 			fs.session.Title, fs.session.GoalDerived = title, false
 		}
 	}
+}
+
+// logFolder is how Claude Code names the folder of logs for work in dir. It
+// resumes a chat only from the folder its log is filed under.
+func logFolder(dir string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '-'
+	}, dir)
+}
+
+// resumeFrom returns the folder to continue a session in.
+func resumeFrom(s *model.Session) string {
+	if s.Folder != "" {
+		return s.Folder
+	}
+	return s.CWD
 }
 
 func (fs *fileState) activeSubagents(now time.Time) int {
@@ -368,7 +391,9 @@ func (c *Collector) sessions(now time.Time) []model.Session {
 				s.Title = "New chat"
 			}
 			if s.Project == "" && p.CWD != "" {
-				s.CWD, s.Project = p.CWD, adapters.Project(p.CWD)
+				s.CWD = p.CWD
+				s.Root = adapters.ProjectRoot(p.CWD)
+				s.Project = filepath.Base(s.Root)
 			}
 			if s.LastEvent.IsZero() {
 				s.Started, s.LastEvent = fs.grewAt, fs.grewAt

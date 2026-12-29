@@ -57,14 +57,32 @@ func deriveGoal(s *model.Session, text string) {
 }
 
 func setCWD(s *model.Session, cwd string) {
-	if cwd != "" && cwd != s.CWD {
-		s.CWD = cwd
-		s.Project = Project(cwd)
+	if cwd == "" || cwd == s.CWD {
+		return
+	}
+	s.CWD = cwd
+	if s.Visited == nil {
+		s.Visited = map[string]bool{}
+	}
+	s.Visited[cwd] = true
+	// A session belongs to the first repository it is in. One that starts in a
+	// plain folder, such as the home folder, moves to the repository it goes to.
+	if root := MainRepo(cwd); s.Root == "" || !s.InRepo && root != "" {
+		s.InRepo = root != ""
+		if root == "" {
+			root = cwd
+		}
+		s.Root, s.Project = root, filepath.Base(root)
 	}
 }
 
-// Project names the project a folder belongs to.
-func Project(dir string) string { return filepath.Base(repoRoot(dir)) }
+// ProjectRoot returns the folder of the project dir belongs to.
+func ProjectRoot(dir string) string {
+	if root := MainRepo(dir); root != "" {
+		return root
+	}
+	return dir
+}
 
 // repoRoot returns the Git repository dir is in, or dir itself. Agents move
 // between subfolders, and those are not separate projects.

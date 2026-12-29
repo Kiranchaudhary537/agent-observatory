@@ -99,8 +99,8 @@ func (c *Collector) open(s *model.Session) *model.Open {
 	}
 	if command != "" {
 		o.Command = command + quote(s.ID)
-		if s.CWD != "" {
-			o.Command = "cd " + quote(s.CWD) + " && " + o.Command
+		if dir := resumeFrom(s); dir != "" {
+			o.Command = "cd " + quote(dir) + " && " + o.Command
 		}
 	}
 	return o

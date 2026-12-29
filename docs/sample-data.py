@@ -3,8 +3,8 @@
     python3 docs/sample-data.py /tmp/sample-home
     HOME=/tmp/sample-home ./observatory --addr 127.0.0.1:47834 --notify=false
 
-Take the pictures within a minute or two at 1440x900: Overview, Connections,
-Timeline, Messages, a conversation and Risky actions. Three small programs stand in for open sessions and stop by themselves.
+Take the pictures within a minute or two at 1440x900: Overview, Projects, the
+storefront project, Connections, Timeline, Messages, a conversation and Risky actions. Three small programs stand in for open sessions and stop by themselves.
 """
 import json,os,random,sys,time,datetime,uuid,subprocess
 if len(sys.argv)!=2 or os.path.exists(sys.argv[1]): sys.exit("usage: sample-data.py NEW_FOLDER")
@@ -16,13 +16,28 @@ def wr(p,rows):
     os.makedirs(os.path.dirname(p),exist_ok=True)
     with open(p,'w') as f:
         for r in rows:f.write(json.dumps(r)+'\n')
-code='/Users/sam/code/'
-def claude(title,project,start,mins,out,model='claude-opus-5-6',subs=(),end='done',cost=None,peer=None,fork=None,err=False,ask=False,branch='main',prs=(),tool='Bash',cmd='npm test',what='Run the tests',talk=(),steps=(),queued=0):
+code=H+'/code/'
+# Small repositories, so the sessions have real folders and packages to work in.
+SRC={'storefront':['apps/web/src/checkout/Payment.tsx','apps/web/src/checkout/CardField.tsx','apps/web/src/search/Results.tsx','apps/admin/src/Orders.tsx','packages/ui/src/Button.tsx','packages/ui/src/Field.tsx','packages/cart/src/total.ts','packages/config/index.js'],
+'billing-api':['tax/rules.go','tax/rules_test.go','invoice/pdf.go','queue/receipts.go'],'mobile-app':['src/screens/Reports.tsx','src/offline/store.ts'],'docs-site':['pages/api.md','pages/start.md']}
+for repo,files in SRC.items():
+    tops={'/'.join(f.split('/')[:2]) for f in files if f.startswith(('apps/','packages/'))}
+    for f in files+[t+'/package.json' for t in tops]:
+        os.makedirs(os.path.dirname(code+repo+'/'+f),exist_ok=True);open(code+repo+'/'+f,'w').write('{}\n')
+    subprocess.run(['git','init','-q',code+repo],check=True);subprocess.run(['git','-C',code+repo,'add','.'],check=True)
+def claude(title,project,start,mins,out,model='claude-opus-5-6',subs=(),end='done',cost=None,peer=None,fork=None,err=False,ask=False,branch='main',prs=(),tool='Bash',cmd='npm test',what='Run the tests',talk=(),steps=(),queued=0,app=None,files=None):
     id=uid();rows=[{'type':'ai-title','aiTitle':title}];cwd=code+project
+    files=files or [project+'/'+f for f in R.sample(SRC[project],2)]
     def U_(t,c,**k): rows.append({'type':'user','timestamp':iso(t),'cwd':cwd,'gitBranch':branch,'entrypoint':'cli','message':{'role':'user','content':c},**k})
     n=max(3,int(mins/2.5));m=[0]
     def A(t,c,stop,o): m[0]+=1;rows.append({'type':'assistant','timestamp':iso(t),'message':{'role':'assistant','id':f'm{m[0]}','model':model,'stop_reason':stop,'content':c,'usage':{'input_tokens':900,'output_tokens':int(o),'cache_read_input_tokens':int(o*22),'cache_creation_input_tokens':int(o*2)}}})
     U_(start,talk[0] if talk else title)
+    if app:
+        name,ch,th=app
+        rows.append({'type':'attachment','timestamp':iso(start),'attachment':{'type':'prompt_snapshot','systemPrompt':[f'Project: "{name}" (id: `{ch}`)\n(https://claude.ai/code/project/{ch}?thread={th})']}})
+    for i,f in enumerate(files):
+        A(start+5+i,[{'type':'tool_use','id':f'e{i}','name':'Edit','input':{'file_path':code+f}}],'tool_use',40)
+        U_(start+6+i,[{'type':'tool_result','tool_use_id':f'e{i}','content':'ok'}])
     if peer: U_(start+30,'Update from the other session',isMeta=True,origin={'kind':'peer','from':'x','name':peer})
     for i in range(n):
         t=start+20+i*mins*60/n;last=i==n-1
@@ -95,9 +110,13 @@ A=claude('Plan the checkout redesign','storefront',now-150*60,55,96000,prs=['htt
 B=claude('Build the new payment form','storefront',now-62*60,61.6,142000,end='running',peer='Plan the checkout redesign',branch='feat/payment-form',cmd='npm test -- payment-form',what='Run the payment form tests',queued=1,
     talk=['Build the new payment form from the plan. Keep the old one until the tests pass.',('agent','The plan is clear. I will start with the card fields, then errors, then small screens.'),('you','Show the error next to the field, not at the top.'),('agent','Agreed. Each error now sits **under its own field**, and screen readers read it out.\n\n| Field | Error shown |\n|---|---|\n| Card number | `This card number is too short` |\n| Expiry | `This card has expired` |\n\nWhat changed:\n\n1. `CardField.tsx` takes an `error` and links it to the input\n2. The banner at the top is gone'),('you','Good. Check it on a small phone too.'),('agent','I gave the small screen check to a subagent and will keep going with the tests.')],
     steps=[('Read the plan','cat docs/checkout-plan.md','1. Card fields\n2. Errors\n3. Small screens'),('Find the old form','rg -l OldPaymentForm src','src/checkout/Payment.tsx\nsrc/checkout/index.ts'),('Check the types','npx tsc --noEmit','No errors'),('Run the payment form tests','npm test -- payment-form','18 passed, 0 failed')],subs=[('Write tests for card errors','general-purpose',12,20,31000,True),('Check the form on small screens','general-purpose',48,13,18000,False)])
-C=claude('Move the billing API to the new tax rules','billing-api',now-48*60,47.6,88000,end='running',peer='Plan the checkout redesign',branch='feat/tax-rules',cmd='go test ./...',what='Test every tax rule',steps=[('Test the tax rules','go test ./tax','ok'),('Start over from main','git reset --hard origin/main','HEAD is now at 4be1d2c'),('Remove the old rules','rm -rf internal/oldtax',''),('Update the branch','git push --force-with-lease origin feat/tax-rules','done')],subs=[('Find every place that rounds money','Explore',6,11,12000,True)])
+C=claude('Move the billing API to the new tax rules','billing-api',now-48*60,47.6,88000,end='running',peer='Plan the checkout redesign',branch='feat/tax-rules',files=['billing-api/tax/rules.go','billing-api/tax/rules_test.go','storefront/packages/cart/src/total.ts'],cmd='go test ./...',what='Test every tax rule',steps=[('Test the tax rules','go test ./tax','ok'),('Start over from main','git reset --hard origin/main','HEAD is now at 4be1d2c'),('Remove the old rules','rm -rf internal/oldtax',''),('Update the branch','git push --force-with-lease origin feat/tax-rules','done')],subs=[('Find every place that rounds money','Explore',6,11,12000,True)])
 D=claude('Choose a chart library for reports','mobile-app',now-26*60,18,24000,model='claude-sonnet-5-6',ask=True)
 E=claude('Try the redesign with one page instead','storefront',now-80*60,24,38000,fork=A)
+FAST=('Faster checkout','chan_01sample','cmsg_01speed');SAFE=FAST[:2]+('cmsg_01safety',)
+claude('Measure every step of the checkout','storefront',now-300*60,21,33000,app=FAST,files=['storefront/apps/web/src/checkout/Payment.tsx','storefront/packages/cart/src/total.ts'],subs=[('Time each request','Explore',2,9,8000,True)])
+claude('Send tax totals with the cart','billing-api',now-270*60,18,27000,app=FAST,files=['billing-api/tax/rules.go','storefront/packages/cart/src/total.ts'])
+claude('Check the rounding of every total','billing-api',now-240*60,14,16000,app=SAFE)
 claude('Send receipts from the queue','billing-api',now-130*60,16,21000,err=True)
 codex('Add offline mode to the mobile app','mobile-app',now-190*60,34,52000,41)
 os.makedirs(H+'/.claude/sessions',exist_ok=True)

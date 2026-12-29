@@ -382,10 +382,11 @@ func (c *Collector) Resumable(harness, id string) (dir string, err error) {
 		if s.State == model.StateRunning {
 			return "", errors.New("this session is still working")
 		}
-		if info, err := os.Stat(s.CWD); s.CWD == "" || err != nil || !info.IsDir() {
+		dir := resumeFrom(&s)
+		if info, err := os.Stat(dir); dir == "" || err != nil || !info.IsDir() {
 			return "", errors.New("the folder this session worked in is gone")
 		}
-		return filepath.Clean(s.CWD), nil
+		return filepath.Clean(dir), nil
 	}
 	return "", errors.New("this session is not listed")
 }

@@ -32,16 +32,17 @@ let open = null; // key of the session in the inspector
 let detail = null;
 
 // The URL holds the view and every filter, so a reload or a bookmark keeps them.
-const DEFAULTS = { view: "overview", days: "7", tool: "all", q: "", status: "", on: "", at: "", sort: "last", dir: "desc", metric: "output" };
-const state = Object.fromEntries(Object.entries(DEFAULTS).map(([k, v]) => [k, new URL(location.href).searchParams.get(k) ?? v]));
-function set(changes) {
+const DEFAULTS = { view: "overview", days: "7", tool: "all", q: "", status: "", on: "", at: "", project: "", sort: "last", dir: "desc", metric: "output" };
+const fromURL = () => Object.fromEntries(Object.entries(DEFAULTS).map(([k, v]) => [k, new URL(location.href).searchParams.get(k) ?? v]));
+const state = fromURL();
+function set(changes, method = "replaceState") {
   Object.assign(state, changes);
   const url = new URL(location.href);
   for (const k in DEFAULTS) {
     if (state[k] === DEFAULTS[k]) url.searchParams.delete(k);
     else url.searchParams.set(k, state[k]);
   }
-  history.replaceState({}, "", url);
+  history[method]({}, "", url);
   render();
 }
 
@@ -83,17 +84,22 @@ function since(days) {
 }
 
 const projectOf = (s) => s.project || "Unknown project";
-function matches(s) {
-  if (!ofTool(s.harness) || hidden.has(projectOf(s))) return false;
-  const hay = [s.title, s.project, s.gitBranch !== "HEAD" && s.gitBranch, s.model, HARNESS[s.harness], STATE[s.state], s.stuck && "May be stuck", s.id, ...(s.used || [])]
+// A session can belong to a folder and to the project in the Claude app that started it.
+const claudeKey = (s) => (s.claudeProject?.id ? "claude:" + s.claudeProject.id : "");
+const inProject = (s) => !state.project || projectOf(s) === state.project || claudeKey(s) === state.project;
+const nameOf = (project) => (!project.startsWith("claude:") ? project : snap.sessions.find((s) => claudeKey(s) === project && s.claudeProject.name)?.claudeProject.name || "Claude project");
+const allowed = (s) => ofTool(s.harness) && !hidden.has(projectOf(s)) && inProject(s);
+function matches(s, anyProject) {
+  if (!ofTool(s.harness) || hidden.has(projectOf(s)) || (!anyProject && !allowed(s))) return false;
+  const hay = [s.title, s.project, claudeKey(s) && nameOf(claudeKey(s)), s.gitBranch !== "HEAD" && s.gitBranch, s.model, HARNESS[s.harness], STATE[s.state], s.stuck && "May be stuck", s.id, ...(s.used || [])]
     .filter(Boolean).join("\n").toLowerCase();
   return state.q.toLowerCase().split(/\s+/).every((word) => hay.includes(word));
 }
 
 // Everything on the page is drawn from this one selection, so the numbers agree.
-function select() {
+function select(anyProject = false) {
   const from = since(Number(state.days));
-  const matching = snap.sessions.filter(matches);
+  const matching = snap.sessions.filter((s) => matches(s, anyProject));
   const inRange = matching.filter((s) => isActive(s) || needsYou(s) || s.openNow || new Date(s.lastEvent) >= from);
   const pick = STATS[state.status];
   const sessions = pick ? inRange.filter(pick) : inRange;
@@ -145,7 +151,7 @@ function render() {
   if (!snap) return;
   const sel = select();
   const plans = snap.subscriptions.filter((sub) => ofTool(sub.id));
-  const cleared = state.tool === "all" && !state.q && !state.status;
+  const cleared = state.tool === "all" && !state.q && !state.status && !state.project;
   const filtered = !cleared || hidden.size > 0;
 
   for (const stat in STATS) {
@@ -167,13 +173,14 @@ function render() {
   if (document.activeElement !== $("#search")) $("#search").value = state.q;
   $("#clear").hidden = cleared;
 
-  for (const v of ["overview", "board", "timeline", "connections", "table", "messages", "hidden", "risks"]) $("#view-" + v).hidden = state.view !== v;
-  const none = !["overview", "hidden"].includes(state.view) && !sel.sessions.length;
+  for (const v of ["overview", "projects", "board", "timeline", "connections", "table", "messages", "hidden", "risks"]) $("#view-" + v).hidden = state.view !== v;
+  const none = !["overview", "projects", "hidden"].includes(state.view) && !sel.sessions.length;
   $("#none").hidden = !none;
   $("#none").textContent = snap.loading ? "Reading session logs…" : filtered
     ? "No session matches these filters in this period. Try a longer period, clear the filters, or show hidden projects."
     : "No sessions in this period. Try a longer one.";
   if (state.view === "overview") renderOverview(sel, plans, filtered);
+  if (state.view === "projects") renderProjects(sel);
   if (state.view === "board") renderBoard(sel);
   if (state.view === "timeline") renderTimeline(sel);
   if (state.view === "connections") renderConnections(sel);
@@ -205,16 +212,17 @@ $("#follow").addEventListener("click", () => {
   set({ at: "" });
   $("#search").focus();
 });
-const PLACES = [["board", "Board"], ["timeline", "Timeline"], ["connections", "Connections"], ["table", "Table"]];
+const PLACES = [["projects", "Its project"], ["board", "Board"], ["timeline", "Timeline"], ["connections", "Connections"], ["table", "Table"]];
 // Only sessions are on the board and in the table; only connected ones are drawn as connections.
-const placesOf = (s) => PLACES.filter(([v]) => (v === "timeline" ? true
+const placesOf = (s) => PLACES.filter(([v]) => (v === "timeline" || v === "projects" ? true
   : v === "connections" ? s.of || network?.subagents.some((a) => a.session === key(s)) || network?.links.some((l) => l.from === key(s) || l.to === key(s))
   : !s.of));
 $("#show-in").addEventListener("click", (e) => {
   const view = e.target.closest("[data-place]")?.dataset.place;
   const s = view && find(open);
   if (!s) return;
-  if (s.of) (view === "timeline" ? opened : expanded).add(s.of);
+  if (s.of) ({ timeline: opened, projects: helpers }[view] || expanded).add(s.of);
+  if (view === "projects") more.agents = Infinity;
   const top = s.of ? find(s.of) : s;
   // Drop whatever would keep it off the screen.
   const fits = matches(top) && (!state.status || STATS[state.status](top));
@@ -222,13 +230,13 @@ $("#show-in").addEventListener("click", (e) => {
   seek = true;
   $("#inspector").close();
   if (!fits) $("#search").value = "";
-  set({ view, at: key(s), on: "", days, ...(fits ? {} : { q: "", status: "", tool: "all" }) });
+  set({ view, at: key(s), on: "", days, ...(fits ? {} : { q: "", status: "", tool: "all", project: "" }), ...(view === "projects" ? { project: projectOf(top) } : {}) });
 });
 
 // Projects menu. Hiding a project removes it from every view and total.
 function renderProjectsMenu() {
   const names = [...new Set([...snap.sessions.map(projectOf), ...hidden])].sort((a, b) => a.localeCompare(b));
-  $("#projects-label").textContent = hidden.size ? `${plural(hidden.size, "project")} hidden` : "All projects";
+  $("#projects-label").textContent = state.project ? `Only ${nameOf(state.project)}` : hidden.size ? `${plural(hidden.size, "project")} hidden` : "All projects";
   const focused = document.activeElement?.closest?.("#projects-list input")?.value;
   put("#projects-list", names.map((n) => `<label><input type="checkbox" value="${esc(n)}"${hidden.has(n) ? "" : " checked"}>${esc(n)}</label>`).join("")
     + (hidden.size ? `<button class="btn" id="show-all">Show all projects</button>` : ""));
@@ -297,7 +305,7 @@ function renderOverview(sel, plans, filtered) {
     : "All clear. Nothing is running or waiting for you.";
   renderTerrain(sel, now.filter(isActive).length);
   renderTrend(sel);
-  bars("#projects", group(sel.used, (h) => sessionOf(h)?.project || "Unknown project"));
+  bars("#projects", group(sel.used, (h) => projectOf(sessionOf(h) || {})), "project");
   bars("#used", group(sel.used.filter((h) => h.model && !h.model.startsWith("agent:")), (h) => h.model));
   put("#subs", plans.map(subscription).join(""));
 }
@@ -431,13 +439,13 @@ function group(list, name) {
   }
   return [...out.values()];
 }
-function bars(sel, groups) {
+function bars(sel, groups, opens = "search") {
   const f = state.metric;
   const rows = groups.filter((g) => g[f] > 0).sort((a, b) => b[f] - a[f]);
   const max = rows[0]?.[f];
   const shown = rows.slice(0, 7);
   const rest = rows.slice(7);
-  put(sel, shown.map((g) => `<button class="bar" data-search="${esc(g.name)}" title="Show only ${esc(g.name)}">
+  put(sel, shown.map((g) => `<button class="bar" data-${opens}="${esc(g.name)}" title="${opens === "project" ? "Open" : "Show only"} ${esc(g.name)}">
     <span class="name">${esc(g.name)}</span><span class="value">${f === "output" ? num(g[f]) : money(g[f])}</span>
     <span class="track"><i style="transform:scaleX(${g[f] / max})"></i></span></button>`).join("")
     + (rest.length ? `<p class="dim">${plural(rest.length, "other")}: ${f === "output" ? num(sum(rest, f)) : money(sum(rest, f))}</p>` : "")
@@ -471,6 +479,188 @@ function subscription(sub) {
     ${sub.readAt ? `<p class="dim">Read ${esc(ago(sub.readAt))}</p>` : ""}
   </section>`;
 }
+
+// Projects. All of them by the folder they are in, or everything about one.
+const helpers = new Set(); // sessions with their subagents shown
+const agentsOf = (k) => (network?.subagents || []).filter((a) => a.session === k);
+const partName = (q) => q.path || "Everything else";
+const claudeURL = (project, thread) => `https://claude.ai/code/project/${encodeURIComponent(project.slice(7))}${thread ? "?thread=" + encodeURIComponent(thread) : ""}`;
+const fileText = (n) => (n ? `${plural(n, "file")} edited` : "no files edited");
+function renderProjects(sel) {
+  loadExtra("projects");
+  const el = $("#view-projects");
+  const focused = document.activeElement?.closest?.("#view-projects [data-key], #view-projects [data-helpers], #view-projects [data-fold]");
+  const again = focused && ["key", "helpers", "fold"].filter((k) => focused.dataset[k]).map((k) => `[data-${k}="${CSS.escape(focused.dataset[k])}"]`)[0];
+  const opened = new Set([...el.querySelectorAll("details[open]")].map((d) => d.dataset.id));
+  const before = el._html;
+  put("#view-projects", !extra.projects ? loadingText : state.project ? projectPage(sel) : projectList());
+  if (el._html === before) return;
+  el.querySelectorAll("details").forEach((d) => { d.open = opened.has(d.dataset.id); });
+  if (again) el.querySelector(again)?.focus({ preventScroll: true });
+}
+
+function projectList() {
+  const sel = select(true);
+  const known = new Map(extra.projects.map((p) => [p.name, p]));
+  for (const s of sel.sessions) if (!known.has(projectOf(s))) known.set(projectOf(s), { name: projectOf(s), paths: [], parts: [], visits: [] });
+  const visible = new Set(sel.sessions.map(key));
+  const list = [...known.values()].filter((p) => !hidden.has(p.name)).map((p) => {
+    const own = sel.sessions.filter((s) => projectOf(s) === p.name);
+    const keys = new Set(own.map(key));
+    const used = sel.used.filter((h) => keys.has(h.session));
+    const guests = new Set(p.visits.filter((v) => visible.has(v.session)).map((v) => v.session));
+    return { p, own, used, guests, agents: (network?.subagents || []).filter((a) => keys.has(a.session) && new Date(a.lastEvent) >= sel.from).length,
+      last: Math.max(0, ...own.map((s) => +new Date(s.lastEvent))) };
+  }).filter((x) => x.own.length || x.guests.size || (!state.q && !state.status && state.tool === "all"));
+  // A folder that is itself a project heads the section of the projects in it.
+  const paths = new Set(list.flatMap((x) => x.p.paths));
+  const parentOf = (path) => path.slice(0, path.lastIndexOf("/")) || "/";
+  const inside = new Map();
+  for (const x of list) {
+    const parent = x.p.paths[0] ? parentOf(x.p.paths[0]) : "";
+    inside.set(parent, (inside.get(parent) || 0) + 1);
+  }
+  const sections = new Map();
+  for (const x of list) {
+    const path = x.p.paths[0] || "", parent = parentOf(path);
+    const above = [...paths].filter((q) => q !== "~" && path.startsWith(q + "/")).sort((a, b) => b.length - a.length)[0];
+    const at = above || (path !== "~" && [...paths].some((q) => q.startsWith(path + "/")) ? path : parent !== "~" && inside.get(parent) > 1 ? parent : "");
+    sections.set(at, [...(sections.get(at) || []), x]);
+  }
+  const busy = (x) => x.own.filter(needsYou).length * 1e3 + x.own.filter(isActive).length;
+  const order = (a, b) => busy(b) - busy(a) || b.last - a.last || a.p.name.localeCompare(b.p.name);
+  const total = (l) => l.reduce((n, x) => n + busy(x), 0);
+  const groupsOf = [...sections].map(([at, l]) => [at, l.sort(order)]).sort((a, b) => !a[0] - !b[0] || total(b[1]) - total(a[1]) || Math.max(...b[1].map((x) => x.last)) - Math.max(...a[1].map((x) => x.last)));
+  const claude = new Map();
+  for (const s of sel.sessions) if (claudeKey(s)) claude.set(claudeKey(s), [...(claude.get(claudeKey(s)) || []), s]);
+  const claudeCards = [...claude].map(([k, own]) => {
+    const keys = new Set(own.map(key));
+    return { p: { name: k, parts: [] }, own, used: sel.used.filter((h) => keys.has(h.session)), guests: new Set(),
+      agents: own.reduce((n, s) => n + agentsOf(key(s)).length, 0), last: Math.max(...own.map((s) => +new Date(s.lastEvent))) };
+  }).sort(order);
+  const claudeSection = !claudeCards.length ? "" : `<section class="folder" aria-labelledby="folder-claude">
+    <h2 id="folder-claude">Projects in the Claude app <span class="dim">They started these sessions on this computer. The sessions also count in their folder below.</span></h2>
+    <div class="spaces">${claudeCards.map(projectCard).join("")}</div></section>`;
+  if (!list.length) return `<p class="empty">No project matches these filters in this period.</p>`;
+  return claudeSection + groupsOf.map(([at, l], i) => `<section class="folder" aria-labelledby="folder-${i}">
+    <h2 id="folder-${i}">${at ? esc(at.split("/").pop()) : groupsOf.length > 1 ? "Other folders" : "Projects"} <span class="dim">${at ? `${esc(at)}, ` : ""}${plural(l.length, "project")}</span></h2>
+    <div class="spaces">${l.map(projectCard).join("")}</div></section>`).join("");
+}
+
+function projectCard({ p, own, used, guests, agents, last }) {
+  const count = (test, word) => { const n = own.filter(test).length; return n ? `${n} ${word}` : ""; };
+  const now = [count(needsYou, "need you"), count(isActive, "working"), count((s) => s.openNow && !isActive(s) && !needsYou(s), "open")].filter(Boolean).join(", ");
+  const parts = p.parts.filter((q) => q.package).length;
+  const tools = Object.keys(HARNESS).filter((h) => own.some((s) => s.harness === h));
+  const lead = own.find(needsYou) || own.find(isActive);
+  return `<button class="card" data-project="${esc(p.name)}">
+    <span class="goal">${esc(nameOf(p.name))}</span>
+    ${lead ? `<span class="doing">${status(lead)}</span><span class="doing">${esc(lead.title)}</span>` : `<span class="doing dim">${own.length ? now ? "Nothing working" : "Quiet" : guests.size ? "Only worked on from other projects" : "No work in this period"}</span>`}
+    ${now ? `<span class="doing">${now}</span>` : ""}
+    <span class="doing">${[own.length && plural(own.length, "session"), agents && plural(agents, "subagent"), guests.size && `${plural(guests.size, "session")} from other projects`, parts && plural(parts, "package")].filter(Boolean).join(", ")}</span>
+    <span class="meta">${tools.map((h) => tool({ harness: h })).join("")}</span>
+    ${own.length ? `<span class="meta"><span>${esc(ago(last))}</span><span>${num(sum(used, "output"))} tokens</span><span>${own.every(costMissing) ? "Cost not logged" : money(sum(used, "costUsd"))}</span></span>` : ""}</button>`;
+}
+
+function projectPage(sel) {
+  const name = state.project, claude = name.startsWith("claude:");
+  const p = extra.projects.find((x) => x.name === name) || { name, paths: [], parts: [], visits: [] };
+  const everyone = select(true);
+  const visible = new Set(everyone.sessions.map(key));
+  const own = sel.sessions;
+  const tokens = perSession(sel.used, "output"), costs = perSession(sel.used, "costUsd");
+  for (const view of ["messages", "risks", "hidden"]) loadExtra(view);
+  const panel = (id, title, note, body, tools = "") => `<section class="panel" aria-labelledby="${id}"><div class="panel-head"><h2 id="${id}">${title}</h2>${tools ? `<div class="tools">${tools}</div>` : ""}</div>${note ? `<p class="note">${note}</p>` : ""}<div class="list">${body}</div></section>`;
+  const none = (text) => `<p class="empty">${text}</p>`;
+  const helperRow = (s, a) => `<button class="row helper" data-key="${esc(s.harness)}:${esc(a.id)}"><span class="goal">${esc(a.task)}</span><span class="when">${num(a.output)} tokens</span>
+    <span class="meta">${status(a)}${a.type ? `<span>${esc(a.type)}</span>` : ""}${a.model ? `<span>${esc(a.model)}</span>` : ""}</span></button>`;
+
+  const thread = (s) => s.claudeProject?.thread || "";
+  const rows = own.slice(0, more.agents);
+  if (claude) rows.sort((a, b) => rows.findIndex((s) => thread(s) === thread(a)) - rows.findIndex((s) => thread(s) === thread(b)));
+  const threads = new Set(own.map(thread));
+  const heading = (s, i) => (!claude || threads.size < 2 || (i && thread(rows[i - 1]) === thread(s)) ? "" : `<h4>${thread(s) ? `<a href="${claudeURL(name, thread(s))}" target="_blank" rel="noopener noreferrer">Thread ${[...threads].indexOf(thread(s)) + 1}</a>` : "No thread"}</h4>`);
+  const sessions = rows.map((s, i) => {
+    const k = key(s), agents = agentsOf(k), show = helpers.has(k);
+    return heading(s, i) + `<button class="row" data-key="${esc(k)}"><span class="goal">${esc(s.title)}</span><span class="when">${esc(ago(s.lastEvent))}</span>
+        <span class="doing">${esc(running(s))}</span>
+        <span class="meta">${status(s)}${tool(s)}${claude ? `<span>${esc(projectOf(s))}</span>` : claudeKey(s) ? `<span>Started by ${esc(nameOf(claudeKey(s)))}</span>` : ""}<span>${num(tokens[k])} tokens</span><span>${costMissing(s) ? "Cost not logged" : money(costs[k] || 0)}</span>${outcome(s) ? `<span>${outcome(s)}</span>` : ""}</span></button>
+      ${agents.length ? `<button class="link" data-helpers="${esc(k)}" aria-expanded="${show}">${show ? "Hide" : "Show"} ${plural(agents.length, "subagent")}</button>` : ""}
+      ${show ? agents.map((a) => helperRow(s, a)).join("") : ""}`;
+  }).join("") + (own.length > more.agents ? `<button class="btn" data-fold="agents">Show all ${own.length}</button>` : "");
+
+  const who = (v) => {
+    const s = find(v.subagent ? v.session.split(":")[0] + ":" + v.subagent : v.session);
+    return s ? `<button class="row" data-key="${esc(key(s))}"><span class="goal">${esc(s.title)}</span><span class="when">${fileText(v.files)}</span>
+      <span class="meta">${s.of ? "<span>Subagent</span>" : ""}${tool(s)}${projectOf(s) !== name ? `<span>from ${esc(projectOf(s))}</span>` : ""}</span></button>` : "";
+  };
+  const files = (q) => sum(q.visits, "files");
+  const all = p.parts.map((q) => ({ ...q, visits: q.visits.filter((v) => visible.has(v.session)) }));
+  const parts = all.filter((q) => q.visits.length).sort((a, b) => !a.path - !b.path || files(b) - files(a) || a.path.localeCompare(b.path));
+  const idle = all.filter((q) => !q.visits.length && q.package);
+  const packages = p.parts.some((q) => q.package);
+  const partRows = parts.map((q) => `<details class="commit" data-id="part ${esc(q.path)}"><summary><b>${esc(partName(q))}</b><span class="dim">${plural(new Set(q.visits.map((v) => v.session)).size, "session")}, ${fileText(files(q))}</span></summary>${q.visits.map(who).join("")}</details>`).join("")
+    + (idle.length ? `<details class="commit" data-id="idle"><summary><b>${plural(idle.length, "package")} no agent worked in</b></summary>${idle.map((q) => `<p class="file">${esc(q.path)}</p>`).join("")}</details>` : "");
+
+  // Projects that share work with this one, in either direction.
+  const linked = new Map();
+  const link = (other, text, v) => { if (other !== name && !hidden.has(other)) linked.set(other, [...(linked.get(other) || []), [text, v]]); };
+  for (const s of own) {
+    const v = { session: key(s) };
+    if (claude) link(projectOf(s), "worked in this folder", v);
+    else if (claudeKey(s)) link(claudeKey(s), "started here", v);
+  }
+  for (const v of p.visits) if (visible.has(v.session)) link(projectOf(find(v.session)), "worked here", v);
+  const mine = new Set(own.map(key));
+  for (const o of extra.projects) for (const v of o.visits) if (mine.has(v.session)) link(o.name, "worked there", v);
+  for (const l of network?.links || []) {
+    if (mine.has(l.from) === mine.has(l.to)) continue;
+    const other = mine.has(l.from) ? l.to : l.from;
+    if (visible.has(other)) link(projectOf(find(other)), "is connected by messages, a fork or a start", { session: other });
+  }
+  const links = [...linked].map(([other, l]) => {
+    const n = (text) => new Set(l.filter(([t]) => t === text).map(([, v]) => v.session)).size;
+    const edits = (text) => l.filter(([t]) => t === text).reduce((m, [, v]) => m + v.files, 0);
+    const words = [n("worked in this folder") && `${plural(n("worked in this folder"), "session")} belong${n("worked in this folder") === 1 ? "s" : ""} to this folder`, n("started here") && `Started ${plural(n("started here"), "session")} here from the Claude app`,
+      n("worked here") && `${plural(n("worked here"), "session")} of ${esc(other)} worked here, ${fileText(edits("worked here"))}`, n("worked there") && `${plural(n("worked there"), "session")} of this project worked there, ${fileText(edits("worked there"))}`,
+      n("is connected by messages, a fork or a start") && `${plural(n("is connected by messages, a fork or a start"), "session")} connected by messages, a fork or a start`].filter(Boolean);
+    return `<div class="row"><button class="link goal" data-project="${esc(other)}">${esc(nameOf(other))}</button>${words.map((w) => `<span class="doing">${w}</span>`).join("")}</div>`;
+  }).join("");
+  const guests = p.visits.filter((v) => visible.has(v.session)).map(who).join("");
+
+  const commits = everyone.sessions.flatMap((s) => (results[key(s)]?.commits || []).filter((c) => (claude ? mine.has(key(s)) : c.repo === name) && new Date(c.at) >= sel.from).map((c) => ({ ...c, s }))).sort((a, b) => new Date(b.at) - new Date(a.at));
+  const prs = [...new Set(own.flatMap((s) => results[key(s)]?.prs || []))];
+  const commitRow = (c) => `<button class="row" data-key="${esc(key(c.s))}"><span class="goal">${esc(c.title)}</span><span class="when">${esc(when(c.at))}</span><span class="doing dim">${esc(c.hash)}, ${plural(c.files.length, "file")}, by “${esc(c.s.title)}”</span></button>`;
+  const longList = (id, rows) => rows.slice(0, 5).join("") + (rows.length > 5 ? `<details data-id="${id}"><summary>Show ${rows.length - 5} more</summary>${rows.slice(5).join("")}</details>` : "");
+
+  const said = extra.messages?.filter(inPeriod(sel)).sort((a, b) => b.costUsd - a.costUsd || b.output - a.output);
+  const risky = extra.risks?.filter(inPeriod(sel));
+  const left = extra.hidden && { programs: extra.hidden.programs.filter((x) => x.project === name), trees: extra.hidden.worktrees.filter((w) => w.repo === name) };
+  const agentCount = own.reduce((n, s) => n + agentsOf(key(s)).length, 0);
+  const see = (view, text) => `<button class="btn" data-go="${view}">${text}</button>`;
+  return `<div class="project-head"><button class="btn" id="project-back" data-project="">All projects</button>
+      <h2>${esc(nameOf(name))}</h2><p class="note">${claude ? `A project in the Claude app that started sessions on this computer. <a href="${claudeURL(name)}" target="_blank" rel="noopener noreferrer">Open it in Claude</a>` : ""}${p.paths.map(esc).join(", ")}${p.gone ? ". This folder no longer exists." : ""}</p>
+      <div class="tools find"><span class="dim">See only this project in</span>${see("board", "Board")}${see("timeline", "Timeline")}${see("connections", "Connections")}${see("table", "Table")}</div></div>
+    <div class="split">
+      <div class="stack">
+        ${panel("pj-agents", "Sessions and subagents", own.length ? `${plural(own.length, "session")}, ${plural(agentCount, "subagent")}.` : "", sessions || none("No session of this project in this period."))}
+        ${guests ? panel("pj-guests", "Sessions from other projects", "They worked in this folder too. Their tokens and cost count for the project they started in.", guests) : ""}
+        ${panel("pj-said", "Your messages that cost most", "", !said ? loadingText : said.slice(0, 5).map(promptRow).join("") || none("No messages in this period."), said?.length ? see("messages", "All messages") : "")}
+      </div>
+      <div class="stack">
+        ${claude ? "" : panel("pj-parts", packages ? "Packages in this project" : "Folders worked in", parts.length ? "Files are counted over each session’s whole life." : "", partRows || none("No files edited here."))}
+        ${panel("pj-links", claude ? "Folders it worked in" : "Works with other projects", "", links || none("No session here worked in another project, or the other way round."))}
+        ${panel("pj-made", "Results", commits.length || prs.length ? `${plural(commits.length, "commit")}, ${plural(prs.length, "pull request")} opened.` : "", longList("commits", commits.map(commitRow)) + (prs.length ? `<h4>Pull requests</h4>` + longList("prs", prs.map((u) => `<p><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u.replace("https://github.com/", "").replace("/pull/", " #"))}</a></p>`)) : "") || none("No commits seen in this period."))}
+        ${panel("pj-risks", "Risky actions", risky?.length ? `${risky.length} in this period, ${risky.filter((r) => r.severe).length} hard to undo.` : "", !risky ? loadingText : risky.slice(0, 5).map(riskRow).join("") || none("None in this period."), risky?.length ? see("risks", "All risky actions") : "")}
+        ${claude ? "" : panel("pj-left", "Left behind", "", !left ? loadingText : left.programs.map(programRow).join("") + treeRows(left.trees).replaceAll("<details", `<details data-id="trees"`) || none("No programs or extra Git folders."))}
+      </div>
+    </div>`;
+}
+$("#view-projects").addEventListener("click", (e) => {
+  const k = e.target.closest("[data-helpers]")?.dataset.helpers;
+  if (k) { if (!helpers.delete(k)) helpers.add(k); return render(); }
+  if (e.target.closest("[data-fold]")) { more.agents = Infinity; render(); }
+});
 
 // Board. Columns follow the status each agent reports, so nothing is dragged.
 const COLUMNS = [
@@ -714,13 +904,13 @@ $("#sort").addEventListener("click", (e) => {
 // Messages, hidden work and risky actions are only loaded while their screen is open.
 const extra = {}; // what the server last said, by screen
 const loadedAt = {};
-const PATH = { messages: "prompts", hidden: "hidden", risks: "risks" };
+const PATH = { messages: "prompts", hidden: "hidden", risks: "risks", projects: "projects" };
 async function loadExtra(view) {
   if (Date.now() - (loadedAt[view] || 0) < 10e3) return;
   loadedAt[view] = Date.now();
   try {
     extra[view] = await (await fetch("/api/" + PATH[view])).json();
-    if (state.view === view) render();
+    if (state.view === view || state.view === "projects") render();
   } catch { loadedAt[view] = 0; }
 }
 const talk = createTalk({ esc, when, find, toolName: (t) => toolName(t), plural });
@@ -728,8 +918,8 @@ const inPeriod = (sel) => {
   const by = new Map(sel.sessions.map((s) => [key(s), s]));
   return (x) => by.has(x.session) && new Date(x.at) >= sel.from;
 };
-const more = { messages: 40, risks: 60 };
-const where = (s) => `<span class="meta">${tool(s)}<span>${esc(projectOf(s))}</span></span>`;
+const more = { messages: 40, risks: 60, agents: 12 };
+const where = (s) => `<span class="meta">${tool(s)}<span>${esc(projectOf(s))}</span>${claudeKey(s) ? `<span>Started by ${esc(nameOf(claudeKey(s)))}</span>` : ""}</span>`;
 const loadingText = `<p class="empty">Reading…</p>`;
 
 let promptSort = "cost";
@@ -740,7 +930,10 @@ function renderMessages(sel) {
   const total = sum(list, "costUsd");
   if (promptSort === "cost") list.sort((a, b) => b.costUsd - a.costUsd || b.output - a.output);
   put("#prompts-note", list.length ? `${plural(list.length, "message")} from you, ${money(total)} estimated. Each one includes everything done until your next message, subagents too.` : "");
-  put("#prompts", list.slice(0, more.messages).map((p) => {
+  put("#prompts", list.slice(0, more.messages).map(promptRow).join("") || `<p class="empty">No messages in this period.</p>`);
+  $("#prompts-more").hidden = list.length <= more.messages;
+}
+const promptRow = (p) => {
     const s = find(p.session);
     const why = [plural(p.steps, "step"), p.agents && plural(p.agents, "subagent"), `${num(p.input)} tokens read`, `${num(p.output)} written`].filter(Boolean).join(", ");
     return `<button class="row" data-talk="${esc(p.session)}" data-from="${p.offset}">
@@ -748,9 +941,7 @@ function renderMessages(sel) {
       <span class="value">${costMissing(s) ? "Not logged" : money(p.costUsd)}</span>
       <span class="doing">${why}</span><span class="doing dim">${esc(s.title)}</span>
       <span class="meta">${tool(s)}<span>${esc(projectOf(s))}</span><span>${esc(when(p.at))}</span></span></button>`;
-  }).join("") || `<p class="empty">No messages in this period.</p>`);
-  $("#prompts-more").hidden = list.length <= more.messages;
-}
+};
 let searching = null;
 $("#find").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -761,7 +952,7 @@ $("#find").addEventListener("submit", async (e) => {
   $("#find-note").textContent = "Searching…";
   try {
     const all = await (await fetch("/api/search?" + new URLSearchParams({ q }), { signal: mine.signal })).json();
-    const found = all.filter((m) => { const s = find(m.session); return s && ofTool(s.harness) && !hidden.has(projectOf(s)); });
+    const found = all.filter((m) => { const s = find(m.session); return s && allowed(s); });
     $("#find-note").textContent = !found.length ? "No message holds all these words."
       : all.length === 100 ? "The latest 100 matches. Add a word to narrow them." : `${plural(found.length, "match", "matches")}, latest first.`;
     const WHO = { prompt: "You", reply: "Agent", tool: "Command", result: "Result", thinking: "Thinking", auto: "Automatic", note: "Note" };
@@ -780,7 +971,7 @@ function renderHidden() {
   loadExtra("hidden");
   const h = extra.hidden;
   if (!h) return ["#bg", "#progs", "#queue", "#trees"].forEach((id) => put(id, loadingText));
-  const shown = (k) => { const s = find(k); return s && ofTool(s.harness) && !hidden.has(projectOf(s)) ? s : null; };
+  const shown = (k) => { const s = find(k); return s && allowed(s) ? s : null; };
   put("#bg-note", "Started by an agent that then went on with other work." + (h.noEnd ? ` ${plural(h.noEnd, "other")} never logged an end and ${h.noEnd === 1 ? "is" : "are"} not running now.` : ""));
   put("#bg", h.background.filter((b) => shown(b.session)).map((b) => {
     const s = shown(b.session);
@@ -791,15 +982,20 @@ function renderHidden() {
     const s = shown(q.session);
     return `<button class="row" data-key="${esc(q.session)}"><span class="goal">${esc(s.title)}</span><span class="when">${plural(q.count, "message")}</span>${where(s)}</button>`;
   }).join("") || `<p class="empty">Nothing is waiting.</p>`);
-  put("#progs", h.programs.map((p) => `<div class="row"><code class="goal">${esc(p.command)}</code><span class="when">for ${esc(runFor(p.for))}</span>
+  const here = (name) => !hidden.has(name) && (!state.project || name === state.project || state.project.startsWith("claude:"));
+  put("#progs", h.programs.filter((p) => here(p.project)).map(programRow).join("") || `<p class="empty">None found.</p>`);
+  put("#trees", treeRows(h.worktrees.filter((w) => here(w.repo))) || `<p class="empty">None found.</p>`);
+}
+const programRow = (p) => `<div class="row"><code class="goal">${esc(p.command)}</code><span class="when">for ${esc(runFor(p.for))}</span>
       <span class="doing">${p.orphan ? "No app or terminal owns it" : "Started by an app or terminal that is open"}${p.ports.length ? `, listening on port ${p.ports.join(", ")}` : ""}</span>
-      <span class="meta"><span>${esc(p.folder)}</span><span>${load(p)}</span><span>Process ${p.pid}</span></span></div>`).join("") || `<p class="empty">None found.</p>`);
-  const repos = Map.groupBy ? Map.groupBy(h.worktrees, (w) => w.repo) : h.worktrees.reduce((m, w) => m.set(w.repo, [...(m.get(w.repo) || []), w]), new Map());
-  put("#trees", [...repos].filter(([r]) => !hidden.has(r)).map(([repo, list]) => {
+      <span class="meta"><span>${esc(p.folder)}</span><span>${load(p)}</span><span>Process ${p.pid}</span></span></div>`;
+function treeRows(worktrees) {
+  const repos = worktrees.reduce((m, w) => m.set(w.repo, [...(m.get(w.repo) || []), w]), new Map());
+  return [...repos].map(([repo, list]) => {
     const gone = list.filter((w) => w.gone).length;
     return `<details class="commit"><summary><b>${esc(repo)}</b><span class="dim">${plural(list.length, "folder")}${gone ? `, ${gone} already deleted but still listed by Git` : ""}</span></summary>
       ${list.map((w) => `<p class="file">${esc(w.path)}<span class="dim">${esc(w.branch || "no branch")}${w.gone ? ", folder deleted" : ""}</span></p>`).join("")}</details>`;
-  }).join("") || `<p class="empty">None found.</p>`);
+  }).join("");
 }
 // ps writes [[days-]hours:]minutes:seconds
 function runFor(text) {
@@ -816,14 +1012,15 @@ function renderRisks(sel) {
   const kinds = new Map();
   for (const r of list) kinds.set(r.kind, (kinds.get(r.kind) || 0) + 1);
   put("#risk-kinds", [...kinds].sort((a, b) => b[1] - a[1]).map(([k, n]) => `<span><b>${n}</b> ${esc(k.toLowerCase())}</span>`).join(""));
-  put("#risks", list.slice(0, more.risks).map((r) => {
+  put("#risks", list.slice(0, more.risks).map(riskRow).join("") || `<p class="empty">None in this period.</p>`);
+  $("#risks-more").hidden = list.length <= more.risks;
+}
+const riskRow = (r) => {
     const s = find(r.session);
     return `<button class="row" data-key="${esc(r.subagent ? s.harness + ":" + r.subagent : r.session)}"><span class="goal${r.severe ? " severe" : ""}">${esc(r.kind)}${r.severe ? ", hard to undo" : ""}</span><span class="when">${esc(when(r.at))}</span>
       <code class="doing">${esc(r.command)}</code>
       <span class="doing dim">${r.result === "failed" ? "It failed or was refused. " : r.result ? "" : "No result seen. "}${r.subagent ? "By a subagent of " : ""}${esc(s.title)}</span>${where(s)}</button>`;
-  }).join("") || `<p class="empty">None in this period.</p>`);
-  $("#risks-more").hidden = list.length <= more.risks;
-}
+};
 for (const [id, view, pick] of [["#prompt-sort", "messages", (v) => { promptSort = v; }], ["#risk-level", "risks", (v) => { riskLevel = v; }]]) {
   $(id).addEventListener("click", (e) => {
     const value = e.target.closest("button")?.dataset.value;
@@ -978,6 +1175,7 @@ function fillInspector(s) {
     ["Subagent type", s.kind],
     ["Model", s.model],
     ["Project", d.cwd || s.project],
+    ["Started by", claudeKey(s) && `${nameOf(claudeKey(s))}, a project in the Claude app`],
     ["Branch", s.gitBranch || d.gitBranch],
     ["Started", when(s.started)],
     ["Last activity", `${when(s.lastEvent)} (${ago(s.lastEvent)})`],
@@ -1121,7 +1319,7 @@ for (const [id, field] of [["#view-tabs", "view"], ["#range-chips", "days"], ["#
 $("#search").addEventListener("input", (e) => set({ q: e.target.value.trim() }));
 $("#clear").addEventListener("click", () => {
   $("#search").value = "";
-  set({ tool: "all", q: "", status: "" });
+  set({ tool: "all", q: "", status: "", project: "" });
   $("#search").focus();
 });
 $(".readouts").addEventListener("click", (e) => {
@@ -1129,6 +1327,15 @@ $(".readouts").addEventListener("click", (e) => {
   if (stat) set({ status: state.status === stat ? "" : stat });
 });
 document.addEventListener("click", (e) => {
+  const go = e.target.closest("[data-go]")?.dataset.go;
+  if (go) return set({ view: go }, "pushState");
+  const project = e.target.closest("[data-project]")?.dataset.project;
+  if (project != null) {
+    more.agents = 12;
+    set({ view: "projects", project }, "pushState");
+    scrollTo(0, 0);
+    return void ($("#project-back") || $("#view-projects button"))?.focus({ preventScroll: true });
+  }
   const name = e.target.closest("[data-search]")?.dataset.search;
   if (name) {
     $("#search").value = name;
@@ -1159,7 +1366,12 @@ $("#inspector").addEventListener("close", () => {
   open = null;
   if (urlSession()) setURL(null, "replaceState");
 });
-window.addEventListener("popstate", followURL);
+window.addEventListener("popstate", () => {
+  Object.assign(state, fromURL());
+  $("#search").value = state.q;
+  render();
+  followURL();
+});
 $("#models-search").addEventListener("input", renderModels);
 $("#models-btn").addEventListener("click", async () => {
   $("#models-plan").textContent = snap ? snap.plan.toUpperCase() : "";

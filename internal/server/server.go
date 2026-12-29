@@ -47,6 +47,7 @@ func New(col *collect.Collector, stopper *stop.Stopper, sender *reply.Sender) (*
 	s.mux.HandleFunc("GET /api/prompts", func(w http.ResponseWriter, r *http.Request) { send(w, s.col.Prompts()) })
 	s.mux.HandleFunc("GET /api/risks", func(w http.ResponseWriter, r *http.Request) { send(w, s.col.Risks()) })
 	s.mux.HandleFunc("GET /api/hidden", func(w http.ResponseWriter, r *http.Request) { send(w, s.col.Hidden()) })
+	s.mux.HandleFunc("GET /api/projects", func(w http.ResponseWriter, r *http.Request) { send(w, s.col.Projects()) })
 	s.mux.HandleFunc("GET /api/reply", s.replyState)
 	s.mux.HandleFunc("POST /api/reply", s.reply)
 	s.mux.HandleFunc("POST /api/reply/stop", s.replyStop)

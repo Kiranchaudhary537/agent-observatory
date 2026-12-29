@@ -6,6 +6,10 @@ One Go binary, no dependencies. It listens on loopback only.
 
 ![Overview: a 3D chart of tokens per hour, and what is running or waiting](docs/overview.jpg)
 
+![Projects: every project, by the folder it is in and by the Claude app project that started work in it](docs/projects.jpg)
+
+![One project: its sessions, their subagents, and who worked in each package](docs/project.jpg)
+
 ![Connections: sessions and the subagents they handed work to](docs/connections.jpg)
 
 ![Timeline: when each session worked and waited](docs/timeline.jpg)
@@ -62,6 +66,7 @@ Command Code plan. The plan is not stored locally, so the default is `goat`.
 | `~/.claude.json` | Only the cached usage limits; account fields are ignored |
 | `git log` in the repositories your sessions used | Commit titles, times and changed files, never their contents |
 | `git worktree list` in those repositories | Extra folders left behind |
+| `git ls-files` in those repositories | Which packages a project has, from files such as `package.json` and `go.mod` |
 | `ps`, `lsof` | CPU, memory, ports and commands of programs that sessions started or that run in your projects |
 | `~/.commandcode/cache/model-catalog`, `config.json` | Model list, prices, starred models |
 
@@ -99,11 +104,18 @@ one waiting on a permission prompt shows as Working and then Your turn.
 - "Plans near or at limit" means a plan has used 80% or more, or is blocked.
 - A forked Claude Code chat counts only what happened after the fork. A fork you never used is hidden.
 - A Command Code chat that runs through Claude Code is one session, listed under Command Code.
+- A session belongs to the first Git repository it works in, or else to the folder it started in. Git worktrees count as
+  their main repository. Folders with the same name count as one project.
+- Work a session does in a second project is listed there too, but its tokens and cost count only once, in its own.
 
 ## Views
 
 - **Overview**: a 3D chart of every hour in the last 14 days (drag or use the arrow keys, click an hour for
   its day, or flatten it), what is running, waiting or open, usage over time, plan limits, projects and models.
+- **Projects**: every project, grouped by folder. Open one for its sessions and their subagents, who worked in each
+  package or folder, sessions that came from other projects, commits and pull requests, your costliest messages, risky
+  actions, and programs or worktrees left behind. From there, see only that project in any other view.
+  Projects in the Claude app that started sessions on this computer are listed first, with their threads.
 - **Board**: sessions in columns by status. Agents set the status, so cards move themselves and cannot be dragged.
 - **Timeline**: when each session and subagent worked, waited for your answer, or went over 15 minutes mid-task
   without output, and how many worked at once. Pick a day to zoom in.
@@ -194,6 +206,8 @@ the dashboard.
 
 - Only work on this computer is seen. Sessions in the cloud or on another machine leave no log here.
 - Codex and Command Code do not record which chats are open, and a new chat of theirs can take 30 seconds to appear.
+- A project in the Claude app shows only the sessions it started here, not its files, its tasks or its cloud sessions.
+- Files changed by a shell command are not always seen, so a package can have had more work than it shows.
 - Results miss commits without a title in the command (merges, cherry-picks, an editor), repositories that no longer
   exist, and all Codex work. They do not say whether a commit was merged or a pull request is still open.
 - CPU and memory are known only for Claude Code. Memory shared between programs is counted for each.

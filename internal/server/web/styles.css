@@ -205,6 +205,23 @@ button.readout[aria-pressed="true"] { background: var(--raise); box-shadow: inse
 ::view-transition-group(*) { animation-duration: 0.5s; animation-timing-function: var(--ease); }
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
 
+/* Projects */
+#view-projects { padding-bottom: 40px; }
+.folder + .folder { margin-top: 28px; }
+.folder h2 { overflow-wrap: anywhere; }
+.folder h2 .dim { margin-left: 8px; }
+.spaces { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 12px; margin-top: 12px; }
+.spaces .card { align-content: start; }
+.spaces .goal { font-size: 15px; }
+.spaces .card .meta { justify-content: start; }
+.project-head { margin-bottom: 16px; }
+.project-head h2 { margin-top: 16px; font-size: 20px; overflow-wrap: anywhere; }
+.project-head .tools { flex-wrap: wrap; }
+.stack { display: grid; gap: 12px; min-width: 0; }
+.helper { padding-left: 20px; }
+.list > .link { margin-bottom: 12px; }
+.row .link { justify-self: start; }
+
 /* Following */
 .follow { border-color: var(--accent); color: var(--accent); }
 .find { align-items: center; margin-top: 12px; }
