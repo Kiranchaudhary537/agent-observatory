@@ -143,25 +143,31 @@ func (c *Collector) discover() {
 			}
 			c.mu.Lock()
 			if c.files[p] == nil {
-				fs := &fileState{adapter: a, path: p}
-				fs.reset()
-				c.files[p] = fs
-				fs.read(info)
-				c.version++
+				c.add(a, p, info)
 			}
 			c.mu.Unlock()
 		}
 	}
 }
 
+// add starts reading a log. Callers hold mu.
+func (c *Collector) add(a adapter, path string, info os.FileInfo) {
+	fs := &fileState{adapter: a, path: path}
+	fs.reset()
+	c.files[path] = fs
+	fs.read(info)
+	c.version++
+}
+
 func (c *Collector) poll() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.refreshRunning()
+	c.addOpen()
 	now := time.Now()
 	for path, fs := range c.files {
 		info, err := os.Stat(path)
-		if err != nil || now.Sub(info.ModTime()) > maxAge {
+		if err != nil || now.Sub(info.ModTime()) > maxAge && !c.isOpen(fs) {
 			delete(c.files, path)
 			c.version++
 			continue
@@ -335,7 +341,7 @@ func (c *Collector) sessions(now time.Time) []model.Session {
 			helped[id] = total
 		}
 		switch {
-		case len(fs.session.Events) == 0: // opened but never used
+		case len(fs.session.Events) == 0 && !c.isOpen(fs): // opened but never used
 		case parents[fs] == "":
 			top = append(top, fs)
 		case fs.session.Harness == "claude-code" && fs.session.Parent != "": // counted by activeSubagents
@@ -355,13 +361,30 @@ func (c *Collector) sessions(now time.Time) []model.Session {
 		if title := c.codexTitles[s.ID]; title != "" {
 			s.Title, s.GoalDerived = title, false
 		}
+		p := c.running[s.ID]
+		if len(s.Events) == 0 { // open, but nothing asked yet
+			s.State, s.StateBasis, s.Activity = model.StateIdle, model.BasisExplicit, "Open, nothing asked yet"
+			if s.Title == "" {
+				s.Title = "New chat"
+			}
+			if s.Project == "" && p.CWD != "" {
+				s.CWD, s.Project = p.CWD, adapters.Project(p.CWD)
+			}
+			if s.LastEvent.IsZero() {
+				s.Started, s.LastEvent = fs.grewAt, fs.grewAt
+			}
+		}
 		if s.Title == "" {
 			s.Title = "Goal unavailable"
 		}
 		before := s
 		settle(&s, fs.grewAt, now)
 		c.correct(&s, before)
-		s.Stuck = stuck(&s, fs.grewAt, now)
+		quietSince := fs.grewAt
+		if since := time.UnixMilli(p.Since); since.After(quietSince) {
+			quietSince = since // it may have just started, with nothing logged yet
+		}
+		s.Stuck = stuck(&s, quietSince, now)
 		out = append(out, s)
 	}
 	return out
@@ -382,8 +405,10 @@ func (c *Collector) Snapshot() model.Snapshot {
 			return 0
 		case isActive(s):
 			return 1
+		case s.OpenNow:
+			return 2
 		}
-		return 2
+		return 3
 	}
 	sort.Slice(sessions, func(i, j int) bool {
 		a, b := &sessions[i], &sessions[j]

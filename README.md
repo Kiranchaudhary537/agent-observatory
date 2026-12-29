@@ -54,7 +54,7 @@ Command Code plan. The plan is not stored locally, so the default is `goat`.
 
 | Source | Used for |
 | --- | --- |
-| `~/.commandcode/projects`, `~/.claude/projects`, `~/.codex/sessions` | Sessions active in the last 14 days |
+| `~/.commandcode/projects`, `~/.claude/projects`, `~/.codex/sessions` | Sessions active in the last 14 days, and open Claude Code chats of any age |
 | `~/.codex/session_index.jsonl` | Codex session titles |
 | `~/.claude/sessions` | Which Claude Code sessions are open, busy or waiting on you |
 | `~/.claude/projects/*/*/subagents/*.meta.json` | What each subagent was asked to do, in a few words |
@@ -80,8 +80,8 @@ when you share your screen.
 | Running | Mid-task, and its log (or a subagent's) is being written now |
 | Working | Mid-task, but the log has been quiet for up to 10 minutes |
 | Needs you | The agent asked a question, wants a plan approved, or (Claude Code) shows a permission prompt |
-| Your turn | The agent replied, was interrupted, or stopped mid-task |
-| Finished | Codex logged completion, or no activity for 30 minutes after a reply |
+| Your turn | The agent replied, was interrupted, or stopped mid-task. An open Claude Code chat stays here until you close it |
+| Finished | Codex logged completion, or no activity for 30 minutes after a reply in a chat that is not open |
 | Failed | The harness logged an API or credit error |
 
 "Finished" means the agent stopped, not that the work is correct. Claude Code also records
@@ -94,7 +94,7 @@ one waiting on a permission prompt shows as Working and then Your turn.
 - The period, tool, search and status filters apply to the whole page: numbers, charts, board, table and
   daily summary. The one exception is the 3D chart, which always covers 14 days and dims those outside the period.
 - Tokens and costs count only what was used in the period, not a session's whole life.
-- Running sessions and those that need you always show, whatever the period.
+- Running sessions, open Claude Code chats and those that need you always show, whatever the period.
 - Claude subagents count toward the session that started them. Copies made by forking a chat are skipped.
 - "Plans near or at limit" means a plan has used 80% or more, or is blocked.
 - A forked Claude Code chat counts only what happened after the fork. A fork you never used is hidden.
@@ -103,7 +103,7 @@ one waiting on a permission prompt shows as Working and then Your turn.
 ## Views
 
 - **Overview**: a 3D chart of every hour in the last 14 days (drag or use the arrow keys, click an hour for
-  its day, or flatten it), what is running or waiting, usage over time, plan limits, projects and models.
+  its day, or flatten it), what is running, waiting or open, usage over time, plan limits, projects and models.
 - **Board**: sessions in columns by status. Agents set the status, so cards move themselves and cannot be dragged.
 - **Timeline**: when each session and subagent worked, waited for your answer, or went over 15 minutes mid-task
   without output, and how many worked at once. Pick a day to zoom in.
@@ -192,6 +192,8 @@ the dashboard.
 
 ## Limits
 
+- Only work on this computer is seen. Sessions in the cloud or on another machine leave no log here.
+- Codex and Command Code do not record which chats are open, and a new chat of theirs can take 30 seconds to appear.
 - Results miss commits without a title in the command (merges, cherry-picks, an editor), repositories that no longer
   exist, and all Codex work. They do not say whether a commit was merged or a pull request is still open.
 - CPU and memory are known only for Claude Code. Memory shared between programs is counted for each.

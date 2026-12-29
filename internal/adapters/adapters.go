@@ -59,9 +59,12 @@ func deriveGoal(s *model.Session, text string) {
 func setCWD(s *model.Session, cwd string) {
 	if cwd != "" && cwd != s.CWD {
 		s.CWD = cwd
-		s.Project = filepath.Base(repoRoot(cwd))
+		s.Project = Project(cwd)
 	}
 }
+
+// Project names the project a folder belongs to.
+func Project(dir string) string { return filepath.Base(repoRoot(dir)) }
 
 // repoRoot returns the Git repository dir is in, or dir itself. Agents move
 // between subfolders, and those are not separate projects.

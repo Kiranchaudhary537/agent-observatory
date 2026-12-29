@@ -94,7 +94,7 @@ function matches(s) {
 function select() {
   const from = since(Number(state.days));
   const matching = snap.sessions.filter(matches);
-  const inRange = matching.filter((s) => isActive(s) || needsYou(s) || new Date(s.lastEvent) >= from);
+  const inRange = matching.filter((s) => isActive(s) || needsYou(s) || s.openNow || new Date(s.lastEvent) >= from);
   const pick = STATS[state.status];
   const sessions = pick ? inRange.filter(pick) : inRange;
   const keys = new Set((pick ? matching.filter(pick) : matching).map(key));
@@ -282,7 +282,7 @@ document.addEventListener("visibilitychange", loadLive);
 
 // Overview
 function renderOverview(sel, plans, filtered) {
-  const now = sel.sessions.filter((s) => isActive(s) || needsYou(s));
+  const now = sel.sessions.filter((s) => isActive(s) || needsYou(s) || s.openNow);
   sync($("#now-list"), now, "button", "row", (s) => `
     ${status(s)}<span class="when">${esc(ago(s.lastEvent))}</span>
     <span class="goal">${esc(s.title)}</span>
@@ -293,7 +293,7 @@ function renderOverview(sel, plans, filtered) {
   $("#now-use").textContent = shown.length ? `${plural(shown.length, "open Claude session")} ${shown.length === 1 ? "uses" : "use"} ${load({ cpu: total("cpu"), memory: total("memory") })}, with everything ${shown.length === 1 ? "it" : "they"} started. 100% is one CPU core.` : "";
   $("#now-empty").hidden = now.length > 0;
   $("#now-empty").textContent = snap.loading ? "Reading session logs…"
-    : filtered ? "Nothing running or waiting matches these filters."
+    : filtered ? "Nothing running, waiting or open matches these filters."
     : "All clear. Nothing is running or waiting for you.";
   renderTerrain(sel, now.filter(isActive).length);
   renderTrend(sel);
@@ -998,7 +998,7 @@ function fillInspector(s) {
   }
   $("#insp-events").innerHTML = steps.map((ev) =>
     `<li data-kind="${esc(ev.kind)}"><time>${esc(when(ev.time))}</time>${esc(s.of && ev.label === "You sent a message" ? "Given its task" : ev.label)}${ev.n > 1 ? ` <span class="dim">${ev.n} times</span>` : ""}</li>`
-  ).join("") || "<li>Loading…</li>";
+  ).join("") || `<li>${detail ? "Nothing yet" : "Loading…"}</li>`;
 }
 
 function fillLive(s) {

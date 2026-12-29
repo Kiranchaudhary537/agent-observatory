@@ -47,6 +47,7 @@ type Session struct {
 	Of           string    `json:"of,omitempty"`   // for a subagent: its session, as harness:id
 	Kind         string    `json:"kind,omitempty"` // for a subagent
 	Stuck        *Stuck    `json:"stuck,omitempty"`
+	OpenNow      bool      `json:"openNow,omitempty"` // Claude Code only: its window or terminal is open
 	Events       []Event   `json:"events,omitempty"`
 	Open         *Open     `json:"open,omitempty"` // sent only for one session
 

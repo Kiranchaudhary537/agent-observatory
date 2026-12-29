@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Kiranchaudhary537/agent-observatory/internal/model"
 )
 
 func forked(line string) string {
@@ -73,6 +75,8 @@ func TestClaudeProcessCorrectsTheLog(t *testing.T) {
 		"headless, no record":   {0, headless, bash, "", "running"},
 		"replied, still open":   {0, vscode, text, record(os.Getpid(), "idle"), "idle"},
 		"finished, then closed": {old, vscode, text, "", "finished"},
+		"open since yesterday":  {24 * time.Hour, vscode, text, record(os.Getpid(), "idle"), "idle"},
+		"busy, not yet logged":  {old, vscode, text, record(os.Getpid(), "busy"), "working"},
 	} {
 		home := t.TempDir()
 		p := filepath.Join(home, ".claude/projects/p/s1.jsonl")
@@ -93,6 +97,42 @@ func TestClaudeProcessCorrectsTheLog(t *testing.T) {
 		if s := only(t, col); s.State != c.want {
 			t.Errorf("%s: got %s (%s), want %s", name, s.State, s.Activity, c.want)
 		}
+	}
+}
+
+func TestOpenChatsAreAlwaysListed(t *testing.T) {
+	home := t.TempDir()
+	c := New(home, "goat")
+	c.discover()
+	log := func(id string) string { return filepath.Join(home, ".claude/projects/p", id+".jsonl") }
+	open := func(id, status string) {
+		write(t, filepath.Join(home, ".claude/sessions", id+".json"),
+			fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":"/w/shop","status":%q,"statusUpdatedAt":%d}`, os.Getpid(), id, status, time.Now().UnixMilli()))
+	}
+	// Each appears on the next poll, without waiting for the slower search.
+	open("new", "busy")
+	write(t, log("new"), claudeUser(0, "fix"))
+	open("unused", "idle")
+	write(t, log("unused"), `{"type":"mode","mode":"normal"}`)
+	month := 30 * 24 * time.Hour
+	for _, id := range []string{"old", "closed"} {
+		write(t, log(id), claudeUser(month, "fix"), claudeReply(month, "m", text))
+		if err := os.Chtimes(log(id), time.Now().Add(-month), time.Now().Add(-month)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open("old", "busy")
+	c.poll()
+	c.poll() // an old one stays
+	got := map[string]model.Session{}
+	for _, s := range c.Snapshot().Sessions {
+		got[s.ID] = s
+		if !s.OpenNow || s.Project != "shop" || s.LastEvent.IsZero() || s.Stuck != nil {
+			t.Errorf("%s: %+v", s.ID, s)
+		}
+	}
+	if len(got) != 3 || got["new"].State != "running" || got["unused"].State != "idle" || got["old"].State != "working" {
+		t.Errorf("got %+v", got)
 	}
 }
 
