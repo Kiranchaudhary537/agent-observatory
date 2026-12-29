@@ -73,6 +73,7 @@ type Collector struct {
 	risky       map[string]int    // severe actions already alerted, by log
 	hidden      hiddenCache
 	packages    packageCache
+	app         appCache
 }
 
 func New(home, plan string) *Collector {

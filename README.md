@@ -63,7 +63,10 @@ Command Code plan. The plan is not stored locally, so the default is `goat`.
 | `~/.claude/sessions` | Which Claude Code sessions are open, busy or waiting on you |
 | `~/.claude/projects/*/*/subagents/*.meta.json` | What each subagent was asked to do, in a few words |
 | `~/Library/Application Support/Claude/claude-code-sessions` | Only chat IDs and which chat started which, to open and connect them |
-| `~/.claude.json` | Only the cached usage limits; account fields are ignored |
+| `~/.claude.json` | Only the cached usage limits and the folders of your projects; account fields are ignored |
+| `~/Library/Application Support/Claude/Local Storage` | Only the names of the projects and threads you opened in the Claude app |
+| `~/.codex/config.toml`, `~/.codex/state_*.sqlite` | Only the folders and names of Codex projects |
+| `~/Library/Application Support/Command Code/snapshot.json` | Only the folders and names of Command Code projects |
 | `git log` in the repositories your sessions used | Commit titles, times and changed files, never their contents |
 | `git worktree list` in those repositories | Extra folders left behind |
 | `git ls-files` in those repositories | Which packages a project has, from files such as `package.json` and `go.mod` |
@@ -115,7 +118,8 @@ one waiting on a permission prompt shows as Working and then Your turn.
 - **Projects**: every project, grouped by folder. Open one for its sessions and their subagents, who worked in each
   package or folder, sessions that came from other projects, commits and pull requests, your costliest messages, risky
   actions, and programs or worktrees left behind. From there, see only that project in any other view.
-  Projects in the Claude app that started sessions on this computer are listed first, with their threads.
+  Projects in the Claude app come first, with their threads and any sessions they started on this computer. Folders
+  that Claude Code, Codex or Command Code list as a project show even without recent work.
 - **Board**: sessions in columns by status. Agents set the status, so cards move themselves and cannot be dragged.
 - **Timeline**: when each session and subagent worked, waited for your answer, or went over 15 minutes mid-task
   without output, and how many worked at once. Pick a day to zoom in.
@@ -206,7 +210,9 @@ the dashboard.
 
 - Only work on this computer is seen. Sessions in the cloud or on another machine leave no log here.
 - Codex and Command Code do not record which chats are open, and a new chat of theirs can take 30 seconds to appear.
-- A project in the Claude app shows only the sessions it started here, not its files, its tasks or its cloud sessions.
+- A project in the Claude app is known by what the app remembers of the ones you opened lately, and by sessions it
+  started here. What its threads do in the cloud, its files and its status are not saved here. Follow the link to see them.
+- Projects in ChatGPT and older chat projects in Claude are not listed, because they hold chats and not coding sessions.
 - Files changed by a shell command are not always seen, so a package can have had more work than it shows.
 - Results miss commits without a title in the command (merges, cherry-picks, an editor), repositories that no longer
   exist, and all Codex work. They do not say whether a commit was merged or a pull request is still open.

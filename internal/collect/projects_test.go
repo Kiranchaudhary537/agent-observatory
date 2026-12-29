@@ -61,7 +61,7 @@ func TestProjectsShowWhoWorkedWhere(t *testing.T) {
 		}
 	}
 	got := map[string]model.Project{}
-	for _, p := range c.Projects() {
+	for _, p := range c.Projects().Folders {
 		got[p.Name] = p
 	}
 	if len(got) != 3 || got["shop"].Paths[0] != "~/code/shop" || !got["shop"].Repo || got["code"].Repo {

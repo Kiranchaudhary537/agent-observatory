@@ -87,7 +87,8 @@ const projectOf = (s) => s.project || "Unknown project";
 // A session can belong to a folder and to the project in the Claude app that started it.
 const claudeKey = (s) => (s.claudeProject?.id ? "claude:" + s.claudeProject.id : "");
 const inProject = (s) => !state.project || projectOf(s) === state.project || claudeKey(s) === state.project;
-const nameOf = (project) => (!project.startsWith("claude:") ? project : snap.sessions.find((s) => claudeKey(s) === project && s.claudeProject.name)?.claudeProject.name || "Claude project");
+const inApp = (project) => extra.projects?.claude.find((p) => "claude:" + p.id === project); // as the Claude app remembers it
+const nameOf = (project) => (!project.startsWith("claude:") ? project : inApp(project)?.name || snap.sessions.find((s) => claudeKey(s) === project && s.claudeProject.name)?.claudeProject.name || "Claude project");
 const allowed = (s) => ofTool(s.harness) && !hidden.has(projectOf(s)) && inProject(s);
 function matches(s, anyProject) {
   if (!ofTool(s.harness) || hidden.has(projectOf(s)) || (!anyProject && !allowed(s))) return false;
@@ -501,8 +502,10 @@ function renderProjects(sel) {
 
 function projectList() {
   const sel = select(true);
-  const known = new Map(extra.projects.map((p) => [p.name, p]));
+  const known = new Map(extra.projects.folders.map((p) => [p.name, p]));
   for (const s of sel.sessions) if (!known.has(projectOf(s))) known.set(projectOf(s), { name: projectOf(s), paths: [], parts: [], visits: [] });
+  const words = state.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const quiet = (p) => !state.status && (state.tool === "all" || p.known?.some((k) => k.tool === state.tool)) && words.every((w) => [p.name, ...(p.known || []).map((k) => k.name)].join(" ").toLowerCase().includes(w));
   const visible = new Set(sel.sessions.map(key));
   const list = [...known.values()].filter((p) => !hidden.has(p.name)).map((p) => {
     const own = sel.sessions.filter((s) => projectOf(s) === p.name);
@@ -511,7 +514,7 @@ function projectList() {
     const guests = new Set(p.visits.filter((v) => visible.has(v.session)).map((v) => v.session));
     return { p, own, used, guests, agents: (network?.subagents || []).filter((a) => keys.has(a.session) && new Date(a.lastEvent) >= sel.from).length,
       last: Math.max(0, ...own.map((s) => +new Date(s.lastEvent))) };
-  }).filter((x) => x.own.length || x.guests.size || (!state.q && !state.status && state.tool === "all"));
+  }).filter((x) => x.own.length || x.guests.size || quiet(x.p));
   // A folder that is itself a project heads the section of the projects in it.
   const paths = new Set(list.flatMap((x) => x.p.paths));
   const parentOf = (path) => path.slice(0, path.lastIndexOf("/")) || "/";
@@ -532,39 +535,44 @@ function projectList() {
   const total = (l) => l.reduce((n, x) => n + busy(x), 0);
   const groupsOf = [...sections].map(([at, l]) => [at, l.sort(order)]).sort((a, b) => !a[0] - !b[0] || total(b[1]) - total(a[1]) || Math.max(...b[1].map((x) => x.last)) - Math.max(...a[1].map((x) => x.last)));
   const claude = new Map();
+  if (!state.status && ["all", "claude-code"].includes(state.tool)) {
+    const older = snap.sessions.filter((s) => claudeKey(s) && !hidden.has(projectOf(s))).map(claudeKey);
+    for (const k of new Set([...extra.projects.claude.map((a) => "claude:" + a.id), ...older]))
+      if (words.every((w) => [nameOf(k), ...(inApp(k)?.threads || []).map((t) => t.title)].join(" ").toLowerCase().includes(w))) claude.set(k, []);
+  }
   for (const s of sel.sessions) if (claudeKey(s)) claude.set(claudeKey(s), [...(claude.get(claudeKey(s)) || []), s]);
   const claudeCards = [...claude].map(([k, own]) => {
     const keys = new Set(own.map(key));
-    return { p: { name: k, parts: [] }, own, used: sel.used.filter((h) => keys.has(h.session)), guests: new Set(),
-      agents: own.reduce((n, s) => n + agentsOf(key(s)).length, 0), last: Math.max(...own.map((s) => +new Date(s.lastEvent))) };
+    return { p: { name: k, parts: [] }, app: inApp(k), own, used: sel.used.filter((h) => keys.has(h.session)), guests: new Set(),
+      agents: own.reduce((n, s) => n + agentsOf(key(s)).length, 0), last: Math.max(+new Date(inApp(k)?.opened || 0), ...own.map((s) => +new Date(s.lastEvent))) };
   }).sort(order);
   const claudeSection = !claudeCards.length ? "" : `<section class="folder" aria-labelledby="folder-claude">
-    <h2 id="folder-claude">Projects in the Claude app <span class="dim">They started these sessions on this computer. The sessions also count in their folder below.</span></h2>
+    <h2 id="folder-claude">Projects in the Claude app <span class="dim">Mostly working in the cloud. Sessions they start on this computer also count in their folder below.</span></h2>
     <div class="spaces">${claudeCards.map(projectCard).join("")}</div></section>`;
-  if (!list.length) return `<p class="empty">No project matches these filters in this period.</p>`;
+  if (!list.length && !claudeCards.length) return `<p class="empty">No project matches these filters in this period.</p>`;
   return claudeSection + groupsOf.map(([at, l], i) => `<section class="folder" aria-labelledby="folder-${i}">
     <h2 id="folder-${i}">${at ? esc(at.split("/").pop()) : groupsOf.length > 1 ? "Other folders" : "Projects"} <span class="dim">${at ? `${esc(at)}, ` : ""}${plural(l.length, "project")}</span></h2>
     <div class="spaces">${l.map(projectCard).join("")}</div></section>`).join("");
 }
 
-function projectCard({ p, own, used, guests, agents, last }) {
+function projectCard({ p, app, own, used, guests, agents, last }) {
   const count = (test, word) => { const n = own.filter(test).length; return n ? `${n} ${word}` : ""; };
   const now = [count(needsYou, "need you"), count(isActive, "working"), count((s) => s.openNow && !isActive(s) && !needsYou(s), "open")].filter(Boolean).join(", ");
-  const parts = p.parts.filter((q) => q.package).length;
-  const tools = Object.keys(HARNESS).filter((h) => own.some((s) => s.harness === h));
+  const parts = p.parts.filter((q) => q.package).length, claude = p.name.startsWith("claude:");
+  const tools = Object.keys(HARNESS).filter((h) => own.some((s) => s.harness === h) || p.known?.some((k) => k.tool === h));
   const lead = own.find(needsYou) || own.find(isActive);
   return `<button class="card" data-project="${esc(p.name)}">
     <span class="goal">${esc(nameOf(p.name))}</span>
-    ${lead ? `<span class="doing">${status(lead)}</span><span class="doing">${esc(lead.title)}</span>` : `<span class="doing dim">${own.length ? now ? "Nothing working" : "Quiet" : guests.size ? "Only worked on from other projects" : "No work in this period"}</span>`}
+    ${lead ? `<span class="doing">${status(lead)}</span><span class="doing">${esc(lead.title)}</span>` : `<span class="doing dim">${own.length ? now ? "Nothing working" : "Quiet" : guests.size ? "Only worked on from other projects" : claude ? "No session on this computer in this period" : "No work in this period"}</span>`}
     ${now ? `<span class="doing">${now}</span>` : ""}
-    <span class="doing">${[own.length && plural(own.length, "session"), agents && plural(agents, "subagent"), guests.size && `${plural(guests.size, "session")} from other projects`, parts && plural(parts, "package")].filter(Boolean).join(", ")}</span>
-    <span class="meta">${tools.map((h) => tool({ harness: h })).join("")}</span>
+    <span class="doing">${[app?.threads.length && plural(app.threads.length, "thread"), own.length && plural(own.length, "session"), agents && plural(agents, "subagent"), guests.size && `${plural(guests.size, "session")} from other projects`, parts && plural(parts, "package")].filter(Boolean).join(", ")}</span>
+    <span class="meta">${tools.map((h) => tool({ harness: h })).join("")}${app && !own.length ? `<span>Opened ${esc(ago(app.opened))}</span>` : ""}</span>
     ${own.length ? `<span class="meta"><span>${esc(ago(last))}</span><span>${num(sum(used, "output"))} tokens</span><span>${own.every(costMissing) ? "Cost not logged" : money(sum(used, "costUsd"))}</span></span>` : ""}</button>`;
 }
 
 function projectPage(sel) {
   const name = state.project, claude = name.startsWith("claude:");
-  const p = extra.projects.find((x) => x.name === name) || { name, paths: [], parts: [], visits: [] };
+  const p = extra.projects.folders.find((x) => x.name === name) || { name, paths: [], parts: [], visits: [] };
   const everyone = select(true);
   const visible = new Set(everyone.sessions.map(key));
   const own = sel.sessions;
@@ -579,7 +587,13 @@ function projectPage(sel) {
   const rows = own.slice(0, more.agents);
   if (claude) rows.sort((a, b) => rows.findIndex((s) => thread(s) === thread(a)) - rows.findIndex((s) => thread(s) === thread(b)));
   const threads = new Set(own.map(thread));
-  const heading = (s, i) => (!claude || threads.size < 2 || (i && thread(rows[i - 1]) === thread(s)) ? "" : `<h4>${thread(s) ? `<a href="${claudeURL(name, thread(s))}" target="_blank" rel="noopener noreferrer">Thread ${[...threads].indexOf(thread(s)) + 1}</a>` : "No thread"}</h4>`);
+  const heading = (s, i) => (!claude || (threads.size < 2 && !known.length) || (i && thread(rows[i - 1]) === thread(s)) ? "" : threadName(thread(s)));
+  const known = inApp(name)?.threads || [];
+  const threadName = (id) => {
+    const title = known.find((t) => t.id === id)?.title || (id && `Thread ${[...threads].indexOf(id) + 1}`);
+    return `<h4>${id ? `<a href="${claudeURL(name, id)}" target="_blank" rel="noopener noreferrer">${esc(title)}</a>` : "No thread"}</h4>`;
+  };
+  const elsewhere = known.filter((t) => !threads.has(t.id)).map((t) => `${threadName(t.id)}<p class="note">No session on this computer in this period. Opened ${esc(ago(t.opened))}.</p>`).join("");
   const sessions = rows.map((s, i) => {
     const k = key(s), agents = agentsOf(k), show = helpers.has(k);
     return heading(s, i) + `<button class="row" data-key="${esc(k)}"><span class="goal">${esc(s.title)}</span><span class="when">${esc(ago(s.lastEvent))}</span>
@@ -612,7 +626,7 @@ function projectPage(sel) {
   }
   for (const v of p.visits) if (visible.has(v.session)) link(projectOf(find(v.session)), "worked here", v);
   const mine = new Set(own.map(key));
-  for (const o of extra.projects) for (const v of o.visits) if (mine.has(v.session)) link(o.name, "worked there", v);
+  for (const o of extra.projects.folders) for (const v of o.visits) if (mine.has(v.session)) link(o.name, "worked there", v);
   for (const l of network?.links || []) {
     if (mine.has(l.from) === mine.has(l.to)) continue;
     const other = mine.has(l.from) ? l.to : l.from;
@@ -639,11 +653,11 @@ function projectPage(sel) {
   const agentCount = own.reduce((n, s) => n + agentsOf(key(s)).length, 0);
   const see = (view, text) => `<button class="btn" data-go="${view}">${text}</button>`;
   return `<div class="project-head"><button class="btn" id="project-back" data-project="">All projects</button>
-      <h2>${esc(nameOf(name))}</h2><p class="note">${claude ? `A project in the Claude app that started sessions on this computer. <a href="${claudeURL(name)}" target="_blank" rel="noopener noreferrer">Open it in Claude</a>` : ""}${p.paths.map(esc).join(", ")}${p.gone ? ". This folder no longer exists." : ""}</p>
+      <h2>${esc(nameOf(name))}</h2><p class="note">${claude ? `A project in the Claude app. Threads that ran in the cloud can only be followed there. <a href="${claudeURL(name)}" target="_blank" rel="noopener noreferrer">Open it in Claude</a>` : ""}${p.paths.map(esc).join(", ")}${p.gone ? ". This folder no longer exists." : ""}${p.known?.length ? `. A project in ${p.known.map((k) => esc(HARNESS[k.tool]) + (k.name ? `, named “${esc(k.name)}”` : "")).join(" and ")}.` : ""}</p>
       <div class="tools find"><span class="dim">See only this project in</span>${see("board", "Board")}${see("timeline", "Timeline")}${see("connections", "Connections")}${see("table", "Table")}</div></div>
     <div class="split">
       <div class="stack">
-        ${panel("pj-agents", "Sessions and subagents", own.length ? `${plural(own.length, "session")}, ${plural(agentCount, "subagent")}.` : "", sessions || none("No session of this project in this period."))}
+        ${panel("pj-agents", claude ? "Threads and their sessions" : "Sessions and subagents", own.length ? `${plural(own.length, "session")}, ${plural(agentCount, "subagent")}.` : "", sessions + elsewhere || none("No session of this project in this period."))}
         ${guests ? panel("pj-guests", "Sessions from other projects", "They worked in this folder too. Their tokens and cost count for the project they started in.", guests) : ""}
         ${panel("pj-said", "Your messages that cost most", "", !said ? loadingText : said.slice(0, 5).map(promptRow).join("") || none("No messages in this period."), said?.length ? see("messages", "All messages") : "")}
       </div>

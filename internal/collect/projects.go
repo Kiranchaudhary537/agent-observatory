@@ -32,10 +32,15 @@ type work struct {
 	edited, visited   []string
 }
 
-// Projects returns every project agents worked in, and who worked where.
+// Projects returns every project, and who worked where.
+func (c *Collector) Projects() model.ProjectList {
+	return model.ProjectList{Folders: c.folders(), Claude: c.claudeApp()}
+}
+
+// folders returns every project agents worked in or a tool lists.
 // shortcut: folders with the same name count as one project, because sessions
 // and filters know a project by its name. Use the path if that ever confuses.
-func (c *Collector) Projects() []model.Project {
+func (c *Collector) folders() []model.Project {
 	var jobs []work
 	homes := map[string]bool{}
 	c.mu.Lock()
@@ -88,6 +93,10 @@ func (c *Collector) Projects() []model.Project {
 			}
 		}
 	}
+	known := c.knownFolders()
+	for r := range known {
+		roots[r] = true
+	}
 	packages := c.packages.of(roots)
 	for _, w := range jobs {
 		note := func(dir string, n int) {
@@ -123,6 +132,11 @@ func (c *Collector) Projects() []model.Project {
 		p.Gone = p.Gone || err != nil
 		p.Repo = p.Repo || adapters.RepoRoot(root) == root
 		p.Paths = append(p.Paths, c.short(root))
+		for _, k := range known[root] {
+			if !slices.Contains(p.Known, k) {
+				p.Known = append(p.Known, k)
+			}
+		}
 		for _, path := range packages[root] {
 			part(p, path, true)
 		}
@@ -159,6 +173,7 @@ func (c *Collector) Projects() []model.Project {
 	for _, p := range byName {
 		slices.Sort(p.Paths)
 		slices.SortFunc(p.Visits, most)
+		slices.SortFunc(p.Known, func(a, b model.Known) int { return cmp.Compare(a.Tool+a.Name, b.Tool+b.Name) })
 		slices.SortFunc(p.Parts, func(a, b model.Part) int { return cmp.Compare(a.Path, b.Path) })
 		out = append(out, *p)
 	}

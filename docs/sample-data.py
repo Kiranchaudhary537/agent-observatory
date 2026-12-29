@@ -119,6 +119,18 @@ claude('Send tax totals with the cart','billing-api',now-270*60,18,27000,app=FAS
 claude('Check the rounding of every total','billing-api',now-240*60,14,16000,app=SAFE)
 claude('Send receipts from the queue','billing-api',now-130*60,16,21000,err=True)
 codex('Add offline mode to the mobile app','mobile-app',now-190*60,34,52000,41)
+# What the Claude app remembers of the projects opened in it, as a LevelDB log.
+ms=lambda ago:int((now-ago)*1000)
+hist=[{'key':'epitaxy-project:chan_01sample','title':'Faster checkout','at':ms(4e3)},{'key':'epitaxy-thread:chan_01sample/cmsg_01speed','title':'Find the slowest step','parent':'Faster checkout','at':ms(5e3)},{'key':'epitaxy-thread:chan_01sample/cmsg_01safety','title':'Keep every total correct','parent':'Faster checkout','at':ms(6e3)},
+{'key':'epitaxy-project:chan_02sample','title':'Weekly product update','at':ms(9e3)},{'key':'epitaxy-thread:chan_02sample/cmsg_02notes','title':'Collect what shipped this week','parent':'Weekly product update','at':ms(9.5e3)},{'key':'epitaxy-thread:chan_02sample/cmsg_02mail','title':'Draft the customer email','parent':'Weekly product update','at':ms(9.9e3)}]
+def sized(b):
+    n=len(b);o=b''
+    while n>127:o+=bytes([n&127|128]);n>>=7
+    return o+bytes([n])+b
+batch=(1).to_bytes(8,'little')+(1).to_bytes(4,'little')+b'\x01'+sized(b'_https://claude.ai\0\x01cmdk-navigation-history:a:b')+sized(b'\x01'+json.dumps(hist).encode())
+ls=H+'/Library/Application Support/Claude/Local Storage/leveldb';os.makedirs(ls)
+open(ls+'/000001.log','wb').write(b'crc_'+len(batch).to_bytes(2,'little')+b'\x01'+batch)
+os.makedirs(H+'/.codex',exist_ok=True);open(H+'/.codex/config.toml','w').write(''.join(f'[projects."{code}{p}"]\ntrust_level = "trusted"\n' for p in ('storefront','mobile-app')))
 os.makedirs(H+'/.claude/sessions',exist_ok=True)
 pids=[]
 for s,st in((B,'busy'),(C,'busy'),(D,'waiting')):

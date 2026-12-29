@@ -314,6 +314,33 @@ type Project struct {
 	Gone   bool     `json:"gone,omitempty"`
 	Parts  []Part   `json:"parts"`
 	Visits []Visit  `json:"visits"` // by sessions of other projects
+	Known  []Known  `json:"known,omitempty"`
+}
+
+// Known says that a tool lists a folder as a project, and by which other name.
+type Known struct {
+	Tool string `json:"tool"`
+	Name string `json:"name,omitempty"`
+}
+
+// ProjectList is every project: folders, and projects in the Claude app.
+type ProjectList struct {
+	Folders []Project    `json:"folders"`
+	Claude  []AppProject `json:"claude"`
+}
+
+// AppProject is a project opened in the Claude app, where most of its work runs in the cloud.
+type AppProject struct {
+	ID      string      `json:"id"`
+	Name    string      `json:"name"`
+	Opened  time.Time   `json:"opened"`
+	Threads []AppThread `json:"threads"`
+}
+
+type AppThread struct {
+	ID     string    `json:"id"`
+	Title  string    `json:"title"`
+	Opened time.Time `json:"opened"`
 }
 
 // Part is a package inside a project, or one of its folders if it has no packages.
